@@ -1,6 +1,6 @@
 //! Lumped + transient thermal functions, delegating to [`electra_board_field::thermal`].
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     ElectricalImpedance, HeatCapacity, Power, ReciprocalTemperature, TemperatureDifference,
     ThermodynamicTemperature, Time,
 };

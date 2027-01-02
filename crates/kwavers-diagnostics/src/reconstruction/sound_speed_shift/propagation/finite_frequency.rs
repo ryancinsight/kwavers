@@ -105,9 +105,13 @@ fn fresnel_sigma(
 }
 
 fn cell_range(lower_m: f64, upper_m: f64, axis: &UniformAxis) -> Option<(usize, usize)> {
-    let [lower, upper] = axis.bounds();
-    let first = axis.locate_including_upper(lower_m.clamp(lower, upper))?;
-    let last = axis.locate_including_upper(upper_m.clamp(lower, upper))?;
+    let [lower, upper] = axis.bounds().map(gaia_cartesian::WorldPosition::base);
+    let first = axis.locate_including_upper(gaia_cartesian::WorldPosition::from_base(
+        lower_m.clamp(lower, upper),
+    ))?;
+    let last = axis.locate_including_upper(gaia_cartesian::WorldPosition::from_base(
+        upper_m.clamp(lower, upper),
+    ))?;
     Some((first.min(last), first.max(last)))
 }
 

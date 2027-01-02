@@ -45,8 +45,8 @@ jobs:
           cargo new --bin --vcs none "$RUNNER_TEMP/complex_consumer"
           cd "$RUNNER_TEMP/complex_consumer"
           cat >> Cargo.toml <<'TOML'
-          athena-core = "=0.6.1"
-          athena-leto = "=0.7.1"
+          athena-core = "=0.9.0"
+          athena-leto = "=0.10.2"
           TOML
           cat > src/main.rs <<'RS'
           use athena_core::{AbsoluteTolerance, Complex64, ComplexGmresWorkspace, ComplexIdentity,

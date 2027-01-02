@@ -2,12 +2,24 @@
 //! tuning inductor would recover, the damping-resistor ↔ ringdown-Q relationship, the
 //! electrical→acoustic efficiency, and the LC turn-off ringing overshoot.
 
+use aequitas::systems::si::quantities::{
+    Capacitance, Dimensionless, ElectricCurrent, ElectricPotential, ElectricalImpedance, Frequency,
+    Inductance, Power,
+};
+use electra_circuit::ultrasound as tx;
+
 /// Reactive power (VA, ~W of loss in a direct drive) cycled into a capacitive load each second:
 /// `D·f·C·V²`. This is the energy a matching inductor would recover, and equals the 2-level
 /// (direct `±V`) dynamic loss of [`crate::dynamic_switching_loss_w`].
 #[must_use]
 pub fn reactive_drive_power_w(c_f: f64, v: f64, freq_hz: f64, duty: f64) -> f64 {
-    duty * freq_hz * c_f * v * v
+    tx::reactive_drive_power(
+        Capacitance::from_base(c_f),
+        ElectricPotential::from_base(v),
+        Frequency::from_base(freq_hz),
+        Dimensionless::from_base(duty),
+    )
+    .into_base()
 }
 
 /// Series/parallel **tuning inductor** (H) that resonates out a transducer clamped capacitance `c0_f`
@@ -15,22 +27,19 @@ pub fn reactive_drive_power_w(c_f: f64, v: f64, freq_hz: f64, duty: f64) -> f64 
 /// `C₀·V²·f` energy a direct pulser would dissipate — the core of an output matching network.
 #[must_use]
 pub fn tuning_inductor_h(c0_f: f64, f0_hz: f64) -> f64 {
-    if c0_f <= 0.0 || f0_hz <= 0.0 {
-        return f64::INFINITY;
-    }
-    let w = 2.0 * std::f64::consts::PI * f0_hz;
-    1.0 / (w * w * c0_f)
+    tx::tuning_inductor(Capacitance::from_base(c0_f), Frequency::from_base(f0_hz)).into_base()
 }
 
 /// Electrical quality factor of a series-R / C₀ load at `f0`: `Q = 1/(2π f₀ C₀ R)`. High `Q` = lightly
 /// damped (long ringdown, narrow band); low `Q` = heavily damped (short pulse, broadband imaging).
 #[must_use]
 pub fn load_quality_factor(c0_f: f64, f0_hz: f64, r_series_ohm: f64) -> f64 {
-    let xc = 1.0 / (2.0 * std::f64::consts::PI * f0_hz * c0_f);
-    if r_series_ohm <= 0.0 {
-        return f64::INFINITY;
-    }
-    xc / r_series_ohm
+    tx::load_quality_factor(
+        Capacitance::from_base(c0_f),
+        Frequency::from_base(f0_hz),
+        ElectricalImpedance::from_base(r_series_ohm),
+    )
+    .into_base()
 }
 
 /// Series **damping resistor** (Ω) giving a target ringdown quality factor `q_target` for a `c0_f`
@@ -38,17 +47,19 @@ pub fn load_quality_factor(c0_f: f64, f0_hz: f64, r_series_ohm: f64) -> f64 {
 /// 56 Ω is a damping choice, not an impedance match.
 #[must_use]
 pub fn damping_resistor_ohm(c0_f: f64, f0_hz: f64, q_target: f64) -> f64 {
-    if q_target <= 0.0 {
-        return f64::INFINITY;
-    }
-    1.0 / (2.0 * std::f64::consts::PI * f0_hz * c0_f * q_target)
+    tx::damping_resistor(
+        Capacitance::from_base(c0_f),
+        Frequency::from_base(f0_hz),
+        Dimensionless::from_base(q_target),
+    )
+    .into_base()
 }
 
 /// Ringdown duration in carrier cycles for a resonant load of quality factor `q`: the envelope decays
 /// to `1/e` in ≈ `Q/π` cycles. Imaging axial resolution improves as this shortens.
 #[must_use]
 pub fn ringdown_cycles(q: f64) -> f64 {
-    q / std::f64::consts::PI
+    tx::ringdown_cycles(Dimensionless::from_base(q)).into_base()
 }
 
 /// Electrical→acoustic efficiency `η = P_acoustic / (P_acoustic + P_loss)`. `P_loss` is the total
@@ -56,12 +67,7 @@ pub fn ringdown_cycles(q: f64) -> f64 {
 /// resistance. Returns `0` when nothing is delivered.
 #[must_use]
 pub fn driver_efficiency(p_acoustic_w: f64, p_loss_w: f64) -> f64 {
-    let denom = p_acoustic_w + p_loss_w;
-    if denom <= 0.0 {
-        0.0
-    } else {
-        p_acoustic_w / denom
-    }
+    tx::driver_efficiency(Power::from_base(p_acoustic_w), Power::from_base(p_loss_w)).into_base()
 }
 
 /// Switching-node LC ringing peak voltage (V) above the supply rail.
@@ -85,8 +91,10 @@ pub fn driver_efficiency(p_acoustic_w: f64, p_loss_w: f64) -> f64 {
 /// - `c_sw_f` — total switching-node capacitance (F) = device Coss + trace + load
 #[must_use]
 pub fn switching_node_ringing_v(i_peak_a: f64, loop_nh: f64, c_sw_f: f64) -> f64 {
-    if loop_nh <= 0.0 || c_sw_f <= 0.0 {
-        return 0.0;
-    }
-    i_peak_a * (loop_nh * 1.0e-9 / c_sw_f).sqrt()
+    tx::switching_node_ringing(
+        ElectricCurrent::from_base(i_peak_a),
+        Inductance::from_base(loop_nh * 1e-9),
+        Capacitance::from_base(c_sw_f),
+    )
+    .into_base()
 }

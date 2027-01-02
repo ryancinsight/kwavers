@@ -1,6 +1,6 @@
 //! PDN power-plane cavity-mode kernel, delegating to [`electra_board_field::pdn_budget`].
 
-use aequitas_014::systems::si::quantities::{Dimensionless, Length};
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 
 /// Power-plane cavity resonance (Hz) for mode `(m, n)` of an `a × b` plane pair in dielectric `er`.
 #[must_use]

@@ -91,11 +91,11 @@ impl GpuBufferData {
     /// Create a labeled GPU buffer initialized with `data` (infallible).
     ///
     /// Copies `data` to device memory at construction time.
-    /// The data type must implement `bytemuck::Pod` for safe byte-level copying.
+    /// The data type must implement `eunomia::Pod` for safe byte-level copying.
     ///
     /// # Type Parameters
     ///
-    /// * `T` - Element type implementing `bytemuck::Pod`
+    /// * `T` - Element type implementing `eunomia::Pod`
     ///
     /// # Arguments
     ///
@@ -103,13 +103,13 @@ impl GpuBufferData {
     /// * `label`  - Debug label attached to the wgpu buffer
     /// * `data`   - Slice of data to copy to GPU
     /// * `usage`  - Buffer usage flags
-    pub fn new_with_data<T: bytemuck::Pod>(
+    pub fn new_with_data<T: eunomia::Pod>(
         device: &wgpu::Device,
         label: &str,
         data: &[T],
         usage: wgpu::BufferUsages,
     ) -> Self {
-        let bytes = bytemuck::cast_slice(data);
+        let bytes = eunomia::layout::cast_slice(data);
         let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: bytes,
@@ -178,12 +178,12 @@ impl GpuBufferData {
     /// Create a GPU buffer initialized with data (unlabeled convenience form).
     ///
     /// Allocates GPU memory and immediately copies the provided data.
-    /// The data type must implement `bytemuck::Pod` for safe byte-level copying.
+    /// The data type must implement `eunomia::Pod` for safe byte-level copying.
     /// Prefer [`GpuBufferData::new_with_data`] when a diagnostic label is available.
     ///
     /// # Type Parameters
     ///
-    /// * `T` - Data type implementing `bytemuck::Pod` (e.g., f32, u32, [f32; 4])
+    /// * `T` - Data type implementing `eunomia::Pod` (e.g., f32, u32, [f32; 4])
     ///
     /// # Arguments
     ///
@@ -198,7 +198,7 @@ impl GpuBufferData {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub fn create_with_data<T: bytemuck::Pod>(
+    pub fn create_with_data<T: eunomia::Pod>(
         device: &wgpu::Device,
         data: &[T],
         usage: wgpu::BufferUsages,
@@ -211,7 +211,7 @@ impl GpuBufferData {
     ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
-    pub fn create_with_data_in_context<T: bytemuck::Pod>(
+    pub fn create_with_data_in_context<T: eunomia::Pod>(
         context: &CoreGpuContext,
         data: &[T],
         usage: wgpu::BufferUsages,
@@ -224,7 +224,7 @@ impl GpuBufferData {
     ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
-    pub fn create_with_data_on_device<T: bytemuck::Pod>(
+    pub fn create_with_data_on_device<T: eunomia::Pod>(
         device: &GpuDevice,
         data: &[T],
         usage: wgpu::BufferUsages,
@@ -239,7 +239,7 @@ impl GpuBufferData {
     ///
     /// # Type Parameters
     ///
-    /// * `T` - Data type implementing `bytemuck::Pod`
+    /// * `T` - Data type implementing `eunomia::Pod`
     ///
     /// # Arguments
     ///
@@ -249,18 +249,18 @@ impl GpuBufferData {
     /// # Panics
     ///
     /// Panics if data size exceeds buffer size.
-    pub fn write<T: bytemuck::Pod>(&self, queue: &wgpu::Queue, data: &[T]) {
-        let bytes = bytemuck::cast_slice(data);
+    pub fn write<T: eunomia::Pod>(&self, queue: &wgpu::Queue, data: &[T]) {
+        let bytes = eunomia::layout::cast_slice(data);
         queue.write_buffer(&self.buffer, 0, bytes);
     }
 
     /// Write data through a provider-owned context.
-    pub fn write_in_context<T: bytemuck::Pod>(&self, context: &CoreGpuContext, data: &[T]) {
+    pub fn write_in_context<T: eunomia::Pod>(&self, context: &CoreGpuContext, data: &[T]) {
         self.write(context.queue(), data);
     }
 
     /// Write data through a provider-owned device.
-    pub fn write_on_device<T: bytemuck::Pod>(&self, device: &GpuDevice, data: &[T]) {
+    pub fn write_on_device<T: eunomia::Pod>(&self, device: &GpuDevice, data: &[T]) {
         self.write(device.wgpu_queue(), data);
     }
 

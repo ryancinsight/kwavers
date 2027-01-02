@@ -48,7 +48,7 @@ fn via(net: crate::board::NetId, x: f64, y: f64, kind: ViaKind, filled: bool) ->
 
 #[test]
 fn check_directions_and_margins() {
-    use aequitas_014::systems::si::{
+    use aequitas::systems::si::{
         quantities::{Length, TemperatureDifference as Rise},
         units::Millimeter,
     };
@@ -384,7 +384,12 @@ fn electra_adapter_preserves_driver_units_and_rounds_only_at_the_grid() {
     assert!((si::return_loss_db(50., 75.) - 13.979_400_086_720_377).abs() < 1e-12);
     assert!((emi::radiated_emi_dbuv_m(2e6, 100., 1.5, 3.) - 8.411_380_587_898_853).abs() < 1e-12);
     let rise = si::risetime_degradation_ps_per_m(0.0003, 0.001, 4.3, 0.02, 1e9, 1.);
-    assert!((rise - 162.377_807_995_498_36).abs() < 1e-10);
+    // 0.35 ns edge, 34.8 µm copper, IACS 1.7241e-8 Ω m, ε_eff = 2.9076867071162.
+    // Hammerstad dielectric filling gives 106.934 ps/m, with the remaining
+    // conductor loss isolated independently by setting tan δ to zero.
+    let conductor = si::risetime_degradation_ps_per_m(0.0003, 0.001, 4.3, 0., 1e9, 1.);
+    assert!((conductor - 37.294_022_737_822_58).abs() < 1e-10);
+    assert!((rise - conductor - 106.933_793_426_643_87).abs() < 1e-10);
     let distance = pdn::max_decoupling_distance_mm(100e-9, 10e6, 0.5, 0.5e-9);
     assert!((distance - 4.066_059_182_116_889).abs() < 1e-12);
 }

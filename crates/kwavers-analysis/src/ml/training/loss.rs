@@ -61,7 +61,11 @@ impl PhysicsLoss {
         for i in 0..phases.shape()[0] - 1 {
             for j in 0..phases.shape()[1] {
                 let normalized =
-                    kwavers_math::wrap_to_pi(phases[[i + 1, j]] - phases[[i, j]]).abs();
+                    kwavers_math::wrap_to_pi(aequitas::systems::si::quantities::Angle::from_base(
+                        phases[[i + 1, j]] - phases[[i, j]],
+                    ))
+                    .into_base()
+                    .abs();
                 violation += normalized;
             }
         }

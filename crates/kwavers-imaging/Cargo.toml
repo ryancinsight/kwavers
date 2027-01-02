@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-imaging"
-version = "6.0.0"
+version = "8.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -11,11 +11,11 @@ repository = "https://github.com/ryancinsight/kwavers"
 [dependencies]
 aequitas = { workspace = true }
 hyperion = { workspace = true }
-kwavers-core = { path = "../kwavers-core", features = ["registration"], version = "6.0.0" }
-kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
-kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
+kwavers-core = { path = "../kwavers-core", features = ["registration"], version = "7.0.0" }
+kwavers-math = { path = "../kwavers-math", version = "7.0.0" }
+kwavers-grid = { path = "../kwavers-grid", version = "7.0.0" }
 gaia-cartesian = { workspace = true }
-kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
+kwavers-medium = { path = "../kwavers-medium", version = "8.0.0" }
 coeus-core = { workspace = true }
 eunomia = { workspace = true }
 leto = { workspace = true }
@@ -23,7 +23,7 @@ leto-ops = { workspace = true }
 log = "0.4"
 ritk-image = { workspace = true }
 ritk-io = { workspace = true }
-ritk-nifti = "0.5.0"
+ritk-nifti = "0.13.0"
 ritk-spatial = { workspace = true }
 ritk-registration = { workspace = true }
 

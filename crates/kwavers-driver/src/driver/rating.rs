@@ -24,7 +24,16 @@ pub fn max_safe_duty(
 ) -> f64 {
     let current_rise_k = current_rise.in_unit::<Kelvin>();
     let limit_rise_k = limit_rise.in_unit::<Kelvin>();
-    if current_rise_k <= 0.0 || current_duty <= 0.0 {
+    // f64::min otherwise silently promotes a nonfinite estimate to 100% duty.
+    if !(0.0..=1.0).contains(&current_duty)
+        || !current_rise_k.is_finite()
+        || current_rise_k < 0.0
+        || !limit_rise_k.is_finite()
+        || limit_rise_k < 0.0
+    {
+        return 0.0;
+    }
+    if current_rise_k == 0.0 || current_duty == 0.0 {
         return 1.0;
     }
     (current_duty * limit_rise_k / current_rise_k).min(1.0)

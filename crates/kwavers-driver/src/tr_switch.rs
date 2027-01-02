@@ -18,16 +18,11 @@
 //! referred to ground), so a unipolar `0 → +150 V` drive and a `±75 V` drive of the same 150 Vpp
 //! are told apart (#1909).
 
-use aequitas::systems::si::quantities::ElectricPotential;
-
-use crate::driver::{const_rating, VoltageRange};
-
-/// `±100 V`, the MAX14815 and external-diode ratings.
-const BIPOLAR_100_V: VoltageRange =
-    const_rating(VoltageRange::bipolar(ElectricPotential::from_base(100.0)));
-/// `0 to +150 V`, the HV7355 limiter rating.
-const UNIPOLAR_150_V: VoltageRange =
-    const_rating(VoltageRange::unipolar(ElectricPotential::from_base(150.0)));
+use crate::driver::VoltageRange;
+use aequitas::systems::si::quantities::{
+    Capacitance, ElectricPotential, ElectricalImpedance, Frequency, Time,
+};
+use electra_circuit::ultrasound::{Decibel, TrSwitch, VoltageRange as Rails};
 
 /// T/R switch configuration.
 #[derive(Debug, Clone, Copy)]
@@ -44,39 +39,49 @@ pub struct TrSwitchConfig {
     pub integrated: bool,
 }
 
+impl TrSwitchConfig {
+    fn from_switch<K>(tr: TrSwitch<K>) -> Self {
+        Self {
+            clamp_v: tr.clamp_voltage.into_base(),
+            r_on_ohm: tr.r_on.into_base(),
+            c_off_pf: tr.c_off.into_base() * 1e12,
+            rating: VoltageRange::new(tr.rating.max, tr.rating.min)
+                .expect("catalog rails include ground"),
+            integrated: tr.integrated,
+        }
+    }
+
+    // Only fields present in the historical API participate in these estimates.
+    // Obtain the complete device from Electra before stamping a transient.
+    fn estimate(self) -> TrSwitch {
+        let mut tr = TrSwitch::max14815();
+        tr.clamp_voltage = ElectricPotential::from_base(self.clamp_v);
+        tr.r_on = ElectricalImpedance::from_base(self.r_on_ohm);
+        tr.c_off = Capacitance::from_base(self.c_off_pf * 1e-12);
+        tr.rating = Rails {
+            min: self.rating.negative(),
+            max: self.rating.positive(),
+        };
+        tr.integrated = self.integrated;
+        tr
+    }
+}
+
 /// Standard T/R switch profiles.
 #[must_use]
-pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
-    vec![
+pub fn tr_switch_profiles() -> [(&'static str, TrSwitchConfig); 3] {
+    [
         (
             "MAX14815 (integrated)",
-            TrSwitchConfig {
-                clamp_v: 1.5,
-                r_on_ohm: 12.0,
-                c_off_pf: 2.5,
-                rating: BIPOLAR_100_V,
-                integrated: true,
-            },
+            TrSwitchConfig::from_switch(TrSwitch::max14815()),
         ),
         (
             "External diode clamp",
-            TrSwitchConfig {
-                clamp_v: 0.7,
-                r_on_ohm: 5.0,
-                c_off_pf: 1.5,
-                rating: BIPOLAR_100_V,
-                integrated: false,
-            },
+            TrSwitchConfig::from_switch(TrSwitch::external_diode_clamp()),
         ),
         (
             "HV7355 + external limiter",
-            TrSwitchConfig {
-                clamp_v: 1.8,
-                r_on_ohm: 15.0,
-                c_off_pf: 3.0,
-                rating: UNIPOLAR_150_V,
-                integrated: false,
-            },
+            TrSwitchConfig::from_switch(TrSwitch::hv7355_external_limiter()),
         ),
     ]
 }
@@ -91,38 +96,39 @@ pub fn tr_clamp_dissipation_w(
     prf_hz: f64,
     pulse_width_s: f64,
 ) -> f64 {
-    if tx_pulse_v <= tr.clamp_v {
-        return 0.0;
-    }
-    let overdrive = tx_pulse_v - tr.clamp_v;
-    let i_clamp = overdrive / tr.r_on_ohm;
-    let p_pulse = i_clamp * overdrive;
-    p_pulse * pulse_width_s * prf_hz
+    tr.estimate()
+        .clamp_dissipation(
+            ElectricPotential::from_base(tx_pulse_v),
+            Frequency::from_base(prf_hz),
+            Time::from_base(pulse_width_s),
+        )
+        .into_base()
 }
 
 /// RX noise figure penalty from T/R switch on-resistance: `NF = 10·log₁₀(1 + R_on/50)`.
 /// Thermal noise from the switch series resistance adds to the RX noise figure.
 #[must_use]
 pub fn tr_noise_figure_db(tr: &TrSwitchConfig) -> f64 {
-    10.0 * (1.0 + tr.r_on_ohm / 50.0).log10()
+    tr.estimate()
+        .noise_figure_db(ElectricalImpedance::from_base(50.))
+        .in_unit::<Decibel>()
 }
 
 /// Board area saved by integrating the T/R switch (per-channel mm²).
 /// External diode clamps typically consume ~5 mm² per channel (two diodes + bypass).
 #[must_use]
 pub fn tr_area_saving_mm2(tr: &TrSwitchConfig) -> f64 {
-    if tr.integrated {
-        5.0 // saved vs external diode clamp per channel
-    } else {
-        0.0
-    }
+    tr.estimate().area_saving_mm2()
 }
 
 /// Whether the T/R switch withstands a transmit drive whose node swings over `tx_excursion`
 /// (e.g. [`VoltageRange::excursion`] of the pulser's output range for its scheme and `V_pp`).
 #[must_use]
 pub fn tr_adequate(tr: &TrSwitchConfig, tx_excursion: VoltageRange) -> bool {
-    tr.rating.contains(tx_excursion)
+    tr.estimate().is_adequate(Rails {
+        min: tx_excursion.negative(),
+        max: tx_excursion.positive(),
+    })
 }
 
 #[cfg(test)]

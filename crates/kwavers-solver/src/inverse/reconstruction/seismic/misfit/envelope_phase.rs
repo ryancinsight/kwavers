@@ -42,7 +42,10 @@ impl MisfitFunction {
             .iter()
             .zip(phase_syn.iter())
             .map(|(&po, &ps)| {
-                let d = kwavers_math::wrap_to_pi(ps - po);
+                let d = kwavers_math::wrap_to_pi(
+                    aequitas::systems::si::quantities::Angle::from_base(ps - po),
+                )
+                .into_base();
                 d * d
             })
             .sum();
@@ -125,7 +128,11 @@ impl MisfitFunction {
 
             let mut hilbert_input = vec![0.0_f64; nsamples];
             for j in 0..nsamples {
-                let phase_diff = kwavers_math::wrap_to_pi(phase_syn[[i, j]] - phase_obs[[i, j]]);
+                let phase_diff =
+                    kwavers_math::wrap_to_pi(aequitas::systems::si::quantities::Angle::from_base(
+                        phase_syn[[i, j]] - phase_obs[[i, j]],
+                    ))
+                    .into_base();
                 let envelope_sq = analytic[j].norm_sqr();
                 if envelope_sq > 1e-12 {
                     let w = phase_diff / envelope_sq;

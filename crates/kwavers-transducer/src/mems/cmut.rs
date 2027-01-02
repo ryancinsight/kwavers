@@ -16,16 +16,17 @@
 //! - Khuri-Yakub, B. T., & Oralkan, Ö. (2011). "CMUTs for medical imaging." *J.
 //!   Micromech. Microeng.*, 21(5).
 
+use aequitas::systems::si::quantities as si;
 use aequitas::systems::si::quantities::{
     Area, Capacitance, DampingCoefficient, Dimensionless, DynamicViscosity, ElectricPotential,
     Frequency, Length, MassDensity, Power, Pressure, ReciprocalLength, SpringStiffness, Velocity,
 };
 use aequitas::systems::si::units::{
-    Farad, Hertz, KilogramPerCubicMeter, KilogramPerSecond, Meter, MeterPerSecond, NewtonPerMeter,
-    Pascal, PascalSecond, SquareMeter, Volt, Watt,
+    Hertz, KilogramPerCubicMeter, KilogramPerSecond, Meter, MeterPerSecond, Pascal, PascalSecond,
+    SquareMeter, Volt,
 };
 use core::f64::consts::{PI, TAU};
-use kwavers_core::constants::fundamental::VACUUM_PERMITTIVITY;
+use electra_ac::mems::{CmutCell as ElectricalCell, CmutError, CmutOperatingPoint, CmutSpec};
 
 use super::plate;
 
@@ -93,9 +94,7 @@ impl CmutCell {
     /// Small-signal capacitance `C₀ = ε₀ A / g₀` \[F].
     #[must_use]
     pub fn capacitance(&self) -> Capacitance {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (h, e, rho);
-        Capacitance::from_unit::<Farad>(VACUUM_PERMITTIVITY * PI * r * r / g)
+        super::plate_capacitance(self.area(), self.gap, Dimensionless::from_base(1.0))
     }
 
     /// In-vacuo membrane resonance \`Hz`.
@@ -139,15 +138,41 @@ impl CmutCell {
         plate::modal_stiffness(self.vacuum_resonance(), m)
     }
 
+    /// Build the Electra electrical port for repeated bias and impedance sweeps.
+    /// The legacy cell models a vacuum gap, linear spring and no intrinsic
+    /// damping. Fluid loading remains in the acoustic model.
+    ///
+    /// # Errors
+    /// Returns an error if the geometry or derived modal parameters are invalid.
+    pub fn electrical_port(&self) -> Result<ElectricalCell, CmutError> {
+        let mass = plate::modal_mass(self.density, self.thickness, self.radius);
+        let stiffness = plate::modal_stiffness(self.vacuum_resonance(), mass);
+        ElectricalCell::new(CmutSpec {
+            area: self.area(),
+            radius: self.radius,
+            cavity_gap: self.gap,
+            insulator_thickness: si::Length::from_base(0.),
+            insulator_rel_permittivity: si::Dimensionless::from_base(1.),
+            membrane_thickness: si::Length::from_base(0.),
+            membrane_rel_permittivity: si::Dimensionless::from_base(1.),
+            linear_stiffness: stiffness,
+            cubic_stiffness_n_per_m3: 0.,
+            effective_mass: mass,
+            mechanical_damping: si::DampingCoefficient::from_base(0.),
+        })
+    }
+
+    fn bias_point(&self, voltage: ElectricPotential) -> Option<CmutOperatingPoint> {
+        self.electrical_port().ok()?.operating_point(voltage).ok()
+    }
+
     /// Electrostatic **collapse (pull-in) voltage** `V_c = √(8 k g₀³/(27 ε₀ A))` \`V`.
     #[must_use]
     pub fn collapse_voltage(&self) -> ElectricPotential {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (h, e, rho);
-        let k = self.modal_stiffness().in_unit::<NewtonPerMeter>();
-        ElectricPotential::from_unit::<Volt>(
-            (8.0 * k * g.powi(3) / (27.0 * VACUUM_PERMITTIVITY * PI * r * r)).sqrt(),
-        )
+        self.electrical_port()
+            .map_or(ElectricPotential::from_base(f64::NAN), |cell| {
+                cell.pull_in().0
+            })
     }
 
     /// Bias-dependent electromechanical coupling `k² = (V_dc/V_c)²`, capped at
@@ -182,48 +207,26 @@ impl CmutCell {
     /// `V ≥ V_c` (collapse — no stable equilibrium) or invalid geometry.
     #[must_use]
     pub fn bias_pulldown_fraction(&self, bias_voltage: ElectricPotential) -> Option<Dimensionless> {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (r, h, g, e, rho);
-        let vc = self.collapse_voltage().in_unit::<Volt>();
-        let bias_voltage = bias_voltage.in_unit::<Volt>();
-        if vc <= 0.0 || bias_voltage < 0.0 || bias_voltage >= vc {
-            return None;
-        }
-        let target = 4.0 / 27.0 * (bias_voltage / vc).powi(2);
-        // Bisection on the strictly-increasing branch u ∈ [0, 1/3].
-        let (mut lo, mut hi) = (0.0_f64, 1.0 / 3.0);
-        for _ in 0..80 {
-            let mid = 0.5 * (lo + hi);
-            if mid * (1.0 - mid) * (1.0 - mid) < target {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Some(Dimensionless::from_base(0.5 * (lo + hi)))
+        let point = self.bias_point(bias_voltage)?;
+        Some(Dimensionless::from_base(
+            point.static_displacement.into_base() / self.gap.into_base(),
+        ))
     }
 
     /// Biased operating gap `g₀(1 − u)` \`m` under DC bias (the membrane is
     /// pulled down by the electrostatic force). `None` once collapsed (`V ≥ V_c`).
     #[must_use]
     pub fn biased_gap(&self, bias_voltage: ElectricPotential) -> Option<Length> {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (r, h, e, rho);
-        self.bias_pulldown_fraction(bias_voltage)
-            .map(|u| Length::from_unit::<Meter>(g * (1.0 - u.into_base())))
+        let point = self.bias_point(bias_voltage)?;
+        Some(self.gap - point.static_displacement)
     }
 
     /// Biased small-signal capacitance `C(V) = ε₀ A /(g₀(1−u)) = C₀/(1−u)` \[F].
     /// Rises above `C₀` as the bias pulls the membrane in. `None` once collapsed.
     #[must_use]
     pub fn biased_capacitance(&self, bias_voltage: ElectricPotential) -> Option<Capacitance> {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (r, h, g, e, rho);
-        self.bias_pulldown_fraction(bias_voltage).map(|u| {
-            Capacitance::from_unit::<Farad>(
-                self.capacitance().in_unit::<Farad>() / (1.0 - u.into_base()),
-            )
-        })
+        let point = self.bias_point(bias_voltage)?;
+        Some(point.clamped_capacitance)
     }
 
     /// **Spring-softened** resonance under DC bias \`Hz`: the electrostatic force
@@ -239,29 +242,24 @@ impl CmutCell {
         bias_voltage: ElectricPotential,
         density_fluid: MassDensity,
     ) -> Option<Frequency> {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (r, h, g, e, rho);
-        let u = self.bias_pulldown_fraction(bias_voltage)?;
-        let u = u.into_base();
-        let stiffness_ratio = (2.0 * u / (1.0 - u)).mul_add(-1.0, 1.0).max(0.0);
-        Some(self.immersion_resonance(density_fluid) * stiffness_ratio.sqrt())
+        let port = self.electrical_port().ok()?;
+        let point = port.operating_point(bias_voltage).ok()?;
+        let ratio = point.effective_stiffness / port.spec().linear_stiffness;
+        Some(self.immersion_resonance(density_fluid) * ratio.into_base().sqrt())
     }
 
-    /// Dielectric self-heating power `P = π f C V_ac² tanδ` \`W` at drive `V_ac`/`freq`.
+    /// Dielectric self-heating power `P = π f C V_ac² tanδ` \`W` at peak drive `V_ac`/`freq`.
     #[must_use]
     pub fn self_heating_power(
         &self,
         drive_voltage_ac: ElectricPotential,
         freq: Frequency,
     ) -> Power {
-        let (r, h, g, e, rho) = self.raw_dims();
-        let _ = (r, h, g, e, rho);
-        Power::from_unit::<Watt>(
-            PI * freq.in_unit::<Hertz>()
-                * self.capacitance().in_unit::<Farad>()
-                * drive_voltage_ac.in_unit::<Volt>()
-                * drive_voltage_ac.in_unit::<Volt>()
-                * self.loss_tangent.into_base(),
+        super::dielectric_loss(
+            freq,
+            self.capacitance(),
+            drive_voltage_ac,
+            self.loss_tangent,
         )
     }
 
@@ -435,6 +433,8 @@ impl CmutCell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aequitas::systems::si::units::{Farad, NewtonPerMeter};
+    use kwavers_core::constants::fundamental::VACUUM_PERMITTIVITY;
     use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 
     fn meters(value: f64) -> Length<f64> {
@@ -444,6 +444,36 @@ mod tests {
     // IVUS-scale CMUT: a=14 µm, h=0.4 µm, gap=0.12 µm (≈40 MHz in blood).
     fn ivus_cmut() -> CmutCell {
         CmutCell::silicon(meters(14e-6), meters(0.4e-6), meters(0.12e-6)).unwrap()
+    }
+
+    #[test]
+    fn electra_port_matches_legacy_gap_and_stiffness_conventions() {
+        let cell = ivus_cmut();
+        let port = cell.electrical_port().unwrap();
+        assert_eq!(
+            cell.capacitance().into_base(),
+            port.zero_bias_capacitance().into_base()
+        );
+        let vc = cell.collapse_voltage().into_base();
+        for fraction in [0., 0.01, 0.5, 0.99, 0.9999] {
+            let v = ElectricPotential::from_base(vc * fraction);
+            let gap_ratio = cell.biased_gap(v).unwrap().into_base() / cell.gap.into_base();
+            let stiffness_ratio = 1. - 2. * (1. - gap_ratio) / gap_ratio;
+            let fluid = MassDensity::from_base(1000.);
+            let ratio = cell.bias_softened_resonance(v, fluid).unwrap().into_base()
+                / cell.immersion_resonance(fluid).into_base();
+            assert!((ratio * ratio - stiffness_ratio).abs() < 1e-12);
+            assert!(
+                (cell.biased_capacitance(v).unwrap().into_base() * gap_ratio
+                    / cell.capacitance().into_base()
+                    - 1.)
+                    .abs()
+                    < 1e-12
+            );
+        }
+        for v in [-1., vc, f64::INFINITY, f64::NAN] {
+            assert!(cell.biased_gap(ElectricPotential::from_base(v)).is_none());
+        }
     }
 
     #[test]

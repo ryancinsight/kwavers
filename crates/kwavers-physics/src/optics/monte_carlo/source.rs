@@ -1,10 +1,21 @@
-use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::scatter::{
     cross, get_perpendicular, normalize, sample_isotropic_direction,
 };
+use hyperion_photon_mc::UniformStream;
 use kwavers_core::constants::numerical::TWO_PI;
 use rand::Rng;
+
+/// Adapts a `rand::Rng` to Hyperion's [`UniformStream`] trait.
+pub(super) struct RngUniformStream<'a, R: Rng>(pub(super) &'a mut R);
+
+impl<R: Rng> UniformStream for RngUniformStream<'_, R> {
+    #[inline]
+    fn next_unit(&mut self) -> f64 {
+        self.0.gen::<f64>()
+    }
+}
 
 /// Photon source specification
 #[derive(Clone, Debug)]
@@ -95,7 +106,7 @@ impl PhotonSource {
                 // Sample uniformly on unit sphere
                 Photon {
                     position: origin.map(Length::from_base),
-                    direction: sample_isotropic_direction(rng),
+                    direction: sample_isotropic_direction(&mut RngUniformStream(rng)),
                     weight: Dimensionless::from_base(1.),
                 }
             }

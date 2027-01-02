@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-physics"
-version = "8.0.0"
+version = "10.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -14,21 +14,20 @@ tyche-core = { workspace = true }
 horae-time = { workspace = true }
 asclepius = { workspace = true }
 consus-npy = { workspace = true }
-kwavers-core = { path = "../kwavers-core", version = "6.2.0" }
-kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
-kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
-kwavers-imaging = { path = "../kwavers-imaging", optional = true, version = "6.0.0" }
-kwavers-transducer = { path = "../kwavers-transducer", version = "8.0.0" }
-kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
-kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
-kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
-kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
+kwavers-core = { path = "../kwavers-core", version = "7.0.0" }
+kwavers-math = { path = "../kwavers-math", version = "7.0.0" }
+kwavers-grid = { path = "../kwavers-grid", version = "7.0.0" }
+kwavers-imaging = { path = "../kwavers-imaging", optional = true, version = "8.0.0" }
+kwavers-transducer = { path = "../kwavers-transducer", version = "9.0.0" }
+kwavers-receiver = { path = "../kwavers-receiver", version = "7.0.0" }
+kwavers-source = { path = "../kwavers-source", version = "8.0.0" }
+kwavers-medium = { path = "../kwavers-medium", version = "8.0.0" }
+kwavers-field = { path = "../kwavers-field", version = "7.0.0" }
 apollo = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 leto = { workspace = true }
 leto-ops = { workspace = true }
-leto-special = { workspace = true }
 moirai-parallel = { workspace = true }
 proteus = { workspace = true }
 rand = "0.8"
@@ -41,7 +40,6 @@ anyhow = "1.0"
 ritk-block-matching = { workspace = true, optional = true }
 ritk-registration = { workspace = true, optional = true }
 eunomia = { workspace = true }
-aequitas-photon.workspace = true
 hyperion-photon-mc.workspace = true
 hyperion = { workspace = true }
 thiserror = { workspace = true }

@@ -1,4 +1,4 @@
-use aequitas_014::systems::si::{
+use aequitas::systems::si::{
     quantities::{CurrentDensity, Energy, ThermodynamicTemperature},
     units::ElectronVolt,
 };

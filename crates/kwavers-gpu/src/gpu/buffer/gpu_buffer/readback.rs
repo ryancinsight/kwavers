@@ -96,7 +96,7 @@ impl Drop for WaiterGuard<'_> {
     }
 }
 
-async fn map_and_read_buffer<T: bytemuck::Pod>(
+async fn map_and_read_buffer<T: eunomia::Pod>(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
     context: &'static str,
@@ -119,7 +119,7 @@ async fn map_and_read_buffer<T: bytemuck::Pod>(
     let data = buffer_slice
         .get_mapped_range()
         .map_err(|error| crate::gpu::map_buffer_range_error(context, error))?;
-    let result = bytemuck::cast_slice(&data).to_vec();
+    let result = eunomia::layout::cast_slice(&data).to_vec();
     drop(data);
     drop(_unmap_guard);
     Ok(result)
@@ -143,7 +143,7 @@ impl GpuBufferData {
     ///
     /// # Type Parameters
     ///
-    /// * `T` - Data type implementing `bytemuck::Pod`
+    /// * `T` - Data type implementing `eunomia::Pod`
     ///
     /// # Arguments
     ///
@@ -158,7 +158,7 @@ impl GpuBufferData {
     /// - Returns `KwaversError::System` if the precondition for a System-class constraint is violated.
     /// - Propagates any `KwaversError` returned by called functions.
     ///
-    pub async fn read_to_vec<T: bytemuck::Pod>(
+    pub async fn read_to_vec<T: eunomia::Pod>(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -233,7 +233,7 @@ impl GpuBufferData {
     /// - Returns `KwaversError::System` if the readback preconditions are
     ///   violated.
     /// - Propagates any `KwaversError` returned by GPU readback.
-    pub fn read_to_vec_in_context<T: bytemuck::Pod>(
+    pub fn read_to_vec_in_context<T: eunomia::Pod>(
         &self,
         context: &CoreGpuContext,
     ) -> KwaversResult<Vec<T>> {
@@ -247,7 +247,7 @@ impl GpuBufferData {
     /// - Returns `KwaversError::System` if the readback preconditions are
     ///   violated.
     /// - Propagates any `KwaversError` returned by GPU readback.
-    pub fn read_to_vec_on_device<T: bytemuck::Pod>(
+    pub fn read_to_vec_on_device<T: eunomia::Pod>(
         &self,
         device: &GpuDevice,
     ) -> KwaversResult<Vec<T>> {

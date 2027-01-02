@@ -1,6 +1,6 @@
 //! Switching-edge losses, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, ElectricCharge, ElectricPotential, Frequency,
 };
 

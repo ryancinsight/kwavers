@@ -41,9 +41,12 @@ fn bench_fdtd_derivatives(c: &mut Criterion) {
         for size in [32, 64, 128] {
             let _grid = Grid::new(size, size, size, 0.001, 0.001, 0.001).expect("Grid creation");
             let field = Array3::<f64>::ones((size, size, size));
-            let spacing = 0.001;
-            let op =
-                FiniteDifference3D::new(scheme, spacing, spacing, spacing).expect("Valid spacing");
+            let spacing = aequitas::systems::si::quantities::Length::from_base(0.001);
+            let op = FiniteDifference3D::new(
+                scheme,
+                leto_ops::application::diff::Spacing3::new(spacing, spacing, spacing),
+            )
+            .expect("Valid spacing");
 
             group.bench_with_input(
                 BenchmarkId::new(format!("order_{order}"), size),

@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-solver"
-version = "8.0.0"
+version = "10.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -13,25 +13,24 @@ gaia-cartesian.workspace = true
 aequitas = { workspace = true }
 hyperion = { workspace = true }
 
-kwavers-core = { path = "../kwavers-core", version = "6.1.0" }
-kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
-kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
-kwavers-imaging = { path = "../kwavers-imaging", optional = true, version = "6.0.0" }
-kwavers-transducer = { path = "../kwavers-transducer", version = "8.0.0" }
-kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
-kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
-kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }
-kwavers-mesh = { path = "../kwavers-mesh", version = "7.0.0" }
-kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
-kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
-kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
-kwavers-physics = { path = "../kwavers-physics", version = "8.0.0" }
+kwavers-core = { path = "../kwavers-core", version = "7.0.0" }
+kwavers-math = { path = "../kwavers-math", version = "7.0.0" }
+kwavers-grid = { path = "../kwavers-grid", version = "7.0.0" }
+kwavers-imaging = { path = "../kwavers-imaging", optional = true, version = "8.0.0" }
+kwavers-transducer = { path = "../kwavers-transducer", version = "9.0.0" }
+kwavers-receiver = { path = "../kwavers-receiver", version = "7.0.0" }
+kwavers-source = { path = "../kwavers-source", version = "8.0.0" }
+kwavers-boundary = { path = "../kwavers-boundary", version = "7.0.0" }
+kwavers-mesh = { path = "../kwavers-mesh", version = "8.0.0" }
+kwavers-medium = { path = "../kwavers-medium", version = "8.0.0" }
+kwavers-field = { path = "../kwavers-field", version = "7.0.0" }
+kwavers-signal = { path = "../kwavers-signal", version = "7.0.0" }
+kwavers-physics = { path = "../kwavers-physics", version = "10.0.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { workspace = true }
 log = "0.4"
 leto = { workspace = true }
 leto-ops = { workspace = true }
-leto-special = { workspace = true, optional = true }
 moirai-parallel = { workspace = true }
 hermes-simd = { workspace = true }
 
@@ -46,8 +45,6 @@ complex-bessel = "0.6.0"
 libm = "0.2.16"
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
-athena-core-complex = { workspace = true }
-athena-leto-complex = { workspace = true }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 
@@ -68,7 +65,6 @@ thiserror = { workspace = true }
 test-util = []
 gpu = []
 pinn = [
-    "dep:leto-special",
     "dep:coeus-core",
     "dep:coeus-tensor",
     "dep:coeus-autograd",

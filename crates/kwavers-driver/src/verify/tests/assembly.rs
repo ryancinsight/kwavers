@@ -295,6 +295,11 @@ fn test_new_art_nasa_design_rules() {
         net,
     });
 
+    // A pour on the signal layer cannot serve as the adjacent return plane.
+    let same_layer = audit(&b, &[], &[], &rules);
+    assert_eq!(same_layer.reference_plane_margin_violations, 0);
+    assert!(same_layer.reference_plane_absence_violations > 0);
+    b.zones[0].layer = LayerId(1);
     let r = audit(&b, &[], &[], &rules);
     assert_eq!(r.sharp_bends, 1, "90 degree bend should be flagged");
     assert_eq!(
@@ -326,8 +331,8 @@ fn test_new_art_nasa_design_rules() {
         "differential pair mates are not unrelated high-speed parallel spacing violations"
     );
     assert_eq!(
-        r.reference_plane_margin_violations, 1,
-        "high speed trace inside a reference zone must keep the 3W plane margin"
+        r.reference_plane_margin_violations, 2,
+        "both the 0.4 mm edge trace and the crossing from 9 to 11 mm violate 3W"
     );
     assert_eq!(
         r.high_speed_transition_ground_via_violations, 1,

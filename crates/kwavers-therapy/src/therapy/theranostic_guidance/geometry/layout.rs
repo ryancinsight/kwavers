@@ -86,8 +86,18 @@ fn body_radius_from_focus(mask: &Array2<bool>, spacing_m: f64, focus: Point2) ->
     mask.indexed_iter()
         .filter(|(_, active)| **active)
         .map(|([ix, iy], _)| {
-            let x = *centered_sample_position(nx, ix as f64, spacing).as_base();
-            let y = *centered_sample_position(ny, iy as f64, spacing).as_base();
+            let x = *centered_sample_position(
+                nx,
+                ix as f64,
+                gaia_cartesian::AxisSpacing::from_length(spacing),
+            )
+            .as_base();
+            let y = *centered_sample_position(
+                ny,
+                iy as f64,
+                gaia_cartesian::AxisSpacing::from_length(spacing),
+            )
+            .as_base();
             (x - focus.x_m).hypot(y - focus.y_m)
         })
         .fold(0.0, f64::max)
@@ -187,8 +197,18 @@ fn centroid_or_center(mask: &Array2<bool>, fallback: &Array2<bool>, spacing_m: f
     let spacing = Length::from_base(spacing_m);
     for ([ix, iy], active) in selected.indexed_iter() {
         if *active {
-            sx += *centered_sample_position(nx, ix as f64, spacing).as_base();
-            sy += *centered_sample_position(ny, iy as f64, spacing).as_base();
+            sx += *centered_sample_position(
+                nx,
+                ix as f64,
+                gaia_cartesian::AxisSpacing::from_length(spacing),
+            )
+            .as_base();
+            sy += *centered_sample_position(
+                ny,
+                iy as f64,
+                gaia_cartesian::AxisSpacing::from_length(spacing),
+            )
+            .as_base();
             n += 1.0;
         }
     }
@@ -210,8 +230,18 @@ fn nearest_body_point(mask: &Array2<bool>, spacing_m: f64, focus: Point2) -> Poi
     for ([ix, iy], active) in mask.indexed_iter() {
         if *active {
             let point = Point2 {
-                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                x_m: *centered_sample_position(
+                    nx,
+                    ix as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
+                y_m: *centered_sample_position(
+                    ny,
+                    iy as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
             };
             let d = (point.x_m - focus.x_m).hypot(point.y_m - focus.y_m);
             if d < best_distance {
@@ -231,8 +261,18 @@ fn nearest_body_boundary_point(mask: &Array2<bool>, spacing_m: f64, focus: Point
     for ([ix, iy], active) in mask.indexed_iter() {
         if *active && is_boundary_2d(mask, ix, iy) {
             let point = Point2 {
-                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                x_m: *centered_sample_position(
+                    nx,
+                    ix as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
+                y_m: *centered_sample_position(
+                    ny,
+                    iy as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
             };
             let d = (point.x_m - focus.x_m).hypot(point.y_m - focus.y_m);
             if d < best_distance {
@@ -260,8 +300,18 @@ pub fn placement_metrics(
         .indexed_iter()
         .filter_map(|([ix, iy], active)| {
             active.then_some(Point2 {
-                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                x_m: *centered_sample_position(
+                    nx,
+                    ix as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
+                y_m: *centered_sample_position(
+                    ny,
+                    iy as f64,
+                    gaia_cartesian::AxisSpacing::from_length(spacing),
+                )
+                .as_base(),
             })
         })
         .collect::<Vec<_>>();
@@ -367,9 +417,6 @@ mod tests {
 
     fn assert_close(actual: f64, expected: f64) {
         let tolerance = 64.0 * f64::EPSILON * expected.abs().max(1.0);
-        assert!(
-            (actual - expected).abs() <= tolerance,
-            "actual {actual}, expected {expected}, tolerance {tolerance}"
-        );
+        eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(tolerance));
     }
 }

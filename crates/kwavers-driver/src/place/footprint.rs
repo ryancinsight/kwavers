@@ -11,7 +11,7 @@
 //! keeps the footprint-shape and placement-class concerns: `Role`, `IsolationDomain`,
 //! `PadDef`, `FootprintDef` + its builder methods, and the `Model3D` type alias.
 
-use aequitas_014::systems::si::quantities::{Capacitance, ElectricCurrent, Length};
+use aequitas::systems::si::quantities::{Capacitance, ElectricCurrent, Length};
 
 pub use super::rotation::RotationPolicy;
 use crate::board::LayerId;

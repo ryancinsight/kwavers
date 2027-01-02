@@ -81,12 +81,14 @@ impl PhotoacousticLinearSolver {
         }
         let backend = LetoBackend::<f64>::default();
         let operator = RectangularCsrOperator::new(csr);
-        let policy =
-            ConvergencePolicy::new(0.0, self.tolerance, self.max_iterations).map_err(|error| {
-                NumericalError::InvalidOperation(format!(
-                    "PA sparse LSQR convergence policy: {error}"
-                ))
-            })?;
+        let policy = ConvergencePolicy::new(
+            athena_core::AbsoluteTolerance::from_residual_units(0.0),
+            athena_core::RelativeTolerance::from_ratio(self.tolerance),
+            self.max_iterations,
+        )
+        .map_err(|error| {
+            NumericalError::InvalidOperation(format!("PA sparse LSQR convergence policy: {error}"))
+        })?;
         let mut x = Array1::zeros(n);
         let mut workspace = LsqrWorkspace::new(&backend, m, n)
             .map_err(|error| crate::krylov::backend_failure("PA sparse LSQR workspace", &error))?;

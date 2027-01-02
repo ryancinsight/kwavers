@@ -10,11 +10,13 @@ import tarfile
 import tempfile
 import tomllib
 
+from cohort import members
+
 ROOT = Path(__file__).resolve().parent
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 DRIVER_PIN = tomllib.loads((ROOT / "Cargo.toml").read_text())["dependencies"]["kwavers-driver"]["version"]
 assert DRIVER_PIN.startswith("=")
-ELECTRA = {"electra-ac", "electra-board", "electra-board-field", "electra-network", "electra-schematic"}
+ELECTRA = {"electra-ac", "electra-circuit", "electra-board", "electra-board-field", "electra-network", "electra-schematic"}
 ROWS = {
     "neither": (["--no-default-features"], []),
     "default": ([], ["default", "io"]),
@@ -39,6 +41,29 @@ def replay(options, stage):
     version = DRIVER_PIN[1:]
     lockfile = work / "Cargo.lock"
     lockfile.unlink(missing_ok=True)
+    candidates = {}
+    if options.cohort:
+        if not options.archive:
+            raise ValueError("--cohort requires a Driver archive")
+        records = members()
+        version = records.pop("kwavers-driver")
+        if version != DRIVER_PIN[1:]:
+            raise ValueError("consumer must pin the exact Driver release")
+        manifest = work / "Cargo.toml"
+        patches = ["", "[patch.crates-io]"]
+        for name, expected in sorted(records.items()):
+            peer = options.archive.resolve().parent / f"{name}-{expected}.crate"
+            folder = stage / "peers" / name
+            with tarfile.open(peer, "r:gz") as contents:
+                contents.extractall(folder, filter="data")
+            source, = folder.glob("*/Cargo.toml")
+            spec = tomllib.loads(source.read_text())["package"]
+            if (spec["name"], spec["version"]) != (name, expected):
+                raise ValueError(f"unexpected archive {peer}")
+            candidates[name] = {"version": expected,
+                                "sha256": hashlib.sha256(peer.read_bytes()).hexdigest()}
+            patches.append(f"{name} = {{ path = {json.dumps(str(source.parent))} }}")
+        manifest.write_text(manifest.read_text() + "\n".join(patches) + "\n")
     if options.archive:
         archive = options.archive.resolve()
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -61,6 +86,9 @@ def replay(options, stage):
     for provider in sorted(ELECTRA):
         entry, = (p for p in providers if p["name"] == provider)
         assert entry["source"] == CRATES_IO and entry["checksum"], entry
+    for name, candidate in candidates.items():
+        package, = (p for p in lock["package"] if p["name"] == name)
+        assert package["version"] == candidate["version"] and "source" not in package, name
     driver_lock, = (p for p in providers if p["name"] == "kwavers-driver")
     assert driver_lock["version"] == version
     if not options.archive:
@@ -69,7 +97,7 @@ def replay(options, stage):
         digest = driver_lock["checksum"]
     record = {"driver_version": version, "archive_sha256": digest,
               "origin": "unpacked local archive" if options.archive else "crates.io",
-              "locked_providers": providers, "rows": {}}
+              "locked_providers": providers, "peer_archives": candidates, "rows": {}}
     all_pass = True
     for name, (flags, expected) in ROWS.items():
         metadata = json.loads(run(["metadata", "--format-version", "1", "--locked", *flags], work).stdout)
@@ -78,7 +106,12 @@ def replay(options, stage):
         driver, = (n for n in nodes if packages[n["id"]]["name"] == "kwavers-driver")
         assert sorted(driver["features"]) == expected
         local = sorted(p["name"] for p in packages.values() if p["source"] != CRATES_IO)
-        assert local == (["driver-qualification","kwavers-driver"] if options.archive else ["driver-qualification"])
+        expected_local = ["driver-qualification"]
+        if options.archive:
+            expected_local.append("kwavers-driver")
+        if "kwavers" in expected:
+            expected_local.extend(candidates)
+        assert local == sorted(expected_local), local
         deps = sorted(packages[edge["pkg"]]["name"] for edge in driver["deps"])
         assert ELECTRA == {dep for dep in deps if dep.startswith("electra-")}, deps
         assert ("kwavers-transducer" in deps) == ("kwavers" in expected)
@@ -109,6 +142,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--archive", type=Path, help="Optional unpublished .crate to rehearse")
+    parser.add_argument("--cohort", action="store_true", help="Require packaged workspace peers beside Driver")
     parser.add_argument("--bench", action="store_true")
     parser.add_argument("--cargo-test", action="store_true", help="Use cargo test instead of nextest")
     args = parser.parse_args()

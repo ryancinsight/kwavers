@@ -179,9 +179,24 @@ fn active_voxels(medium: &AcousticVolume) -> Vec<VolumeVoxel> {
                         ix,
                         iy,
                         iz,
-                        x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                        y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
-                        z_m: *centered_sample_position(nz, iz as f64, spacing).as_base(),
+                        x_m: *centered_sample_position(
+                            nx,
+                            ix as f64,
+                            gaia_cartesian::AxisSpacing::from_length(spacing),
+                        )
+                        .as_base(),
+                        y_m: *centered_sample_position(
+                            ny,
+                            iy as f64,
+                            gaia_cartesian::AxisSpacing::from_length(spacing),
+                        )
+                        .as_base(),
+                        z_m: *centered_sample_position(
+                            nz,
+                            iz as f64,
+                            gaia_cartesian::AxisSpacing::from_length(spacing),
+                        )
+                        .as_base(),
                         target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                         attenuation_np_per_m_mhz: medium.attenuation_np_per_m_mhz[[ix, iy, iz]],
                     });

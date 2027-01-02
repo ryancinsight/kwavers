@@ -18,8 +18,9 @@
 //!   `f_p − f_s` sets the electromechanical coupling coefficient
 //!   `k² = 1 − (f_s/f_p)²` that drives the matching-network bandwidth ratio.
 //!
-//! Both kernels are pure-math (`f64`-in/`f64`-out, no state, no cross-slice dep) so they
-//! feed straight into the slice facade's named `pub use` re-export chain.
+//! The scalar entry points adapt the typed Electra BVD implementation.
+use aequitas::systems::si::quantities::{Capacitance, Inductance};
+use electra_ac::piezo::{bvd_anti_resonance, bvd_series_resonance};
 
 /// Acoustic wavelength (m) for a medium speed (m/s) and frequency (Hz).
 #[must_use]
@@ -34,10 +35,8 @@ pub fn wavelength_m(speed_m_s: f64, freq_hz: f64) -> f64 {
 /// centre frequency should match the transducer's `f_s` for efficient acoustic output.
 #[must_use]
 pub fn bvd_series_resonance_hz(ls_h: f64, cs_f: f64) -> f64 {
-    if ls_h <= 0.0 || cs_f <= 0.0 {
-        return f64::INFINITY;
-    }
-    1.0 / (2.0 * std::f64::consts::PI * (ls_h * cs_f).sqrt())
+    bvd_series_resonance(Inductance::from_base(ls_h), Capacitance::from_base(cs_f))
+        .map_or(f64::INFINITY, |f| f.into_base())
 }
 
 /// BVD-equivalent-circuit anti-resonance (Hz): `f_p = (1/2π) · √((C_s + C_0)/(L_s·C_s·C_0))`.
@@ -62,10 +61,10 @@ pub fn bvd_series_resonance_hz(ls_h: f64, cs_f: f64) -> f64 {
 /// and asserting `f_p > f_s` strictly for any positive `C_0`.
 #[must_use]
 pub fn bvd_anti_resonance_hz(ls_h: f64, cs_f: f64, c0_f: f64) -> f64 {
-    if ls_h <= 0.0 || cs_f <= 0.0 || c0_f <= 0.0 {
-        return f64::INFINITY;
-    }
-    let numerator = cs_f + c0_f;
-    let denominator = ls_h * cs_f * c0_f;
-    (1.0 / (2.0 * std::f64::consts::PI)) * (numerator / denominator).sqrt()
+    bvd_anti_resonance(
+        Inductance::from_base(ls_h),
+        Capacitance::from_base(cs_f),
+        Capacitance::from_base(c0_f),
+    )
+    .map_or(f64::INFINITY, |f| f.into_base())
 }

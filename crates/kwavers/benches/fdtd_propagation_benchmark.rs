@@ -72,8 +72,12 @@ impl Default for FdtdBenchmarkConfig {
 /// Select a step inside the production staggered Leapfrog limit on a cubic 3D water grid.
 fn water_config(dx: f64, nt: usize, spatial_order: usize) -> FdtdConfig {
     const CFL_MARGIN: f64 = 0.95;
-    let stencil = StaggeredLeapfrog3D::<f64>::new(spatial_order, dx, dx, dx)
-        .expect("the benchmark order is supported");
+    let step = aequitas::systems::si::quantities::Length::from_base(dx);
+    let stencil = StaggeredLeapfrog3D::<f64>::new(
+        spatial_order,
+        leto_ops::application::diff::Spacing3::new(step, step, step),
+    )
+    .expect("the benchmark order is supported");
     FdtdConfig {
         nt,
         dt: CFL_MARGIN * stencil.cfl_limit(3) * dx / SOUND_SPEED_WATER,

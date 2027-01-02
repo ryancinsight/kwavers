@@ -1,8 +1,6 @@
 //! PDN parallel-bank impedance kernel, delegating to [`electra_board_field::pdn_budget`].
 
-use aequitas_014::systems::si::quantities::{
-    Capacitance, ElectricalImpedance, Frequency, Inductance,
-};
+use aequitas::systems::si::quantities::{Capacitance, ElectricalImpedance, Frequency, Inductance};
 
 /// Self-resonant frequency (Hz) of a capacitor with parasitic series inductance: `1/(2π√(LC))`.
 #[must_use]

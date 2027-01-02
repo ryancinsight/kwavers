@@ -151,8 +151,16 @@ pub(super) fn planned_abdominal_skin_index(
         focus.1,
     )?;
     Ok([
-        centered_sample_index(nx, Length::from_base(skin_m.x_m), dx),
-        centered_sample_index(ny, Length::from_base(skin_m.y_m), dy),
+        centered_sample_index(
+            nx,
+            gaia_cartesian::WorldPosition::from_length(Length::from_base(skin_m.x_m)),
+            gaia_cartesian::AxisSpacing::from_length(dx),
+        ),
+        centered_sample_index(
+            ny,
+            gaia_cartesian::WorldPosition::from_length(Length::from_base(skin_m.y_m)),
+            gaia_cartesian::AxisSpacing::from_length(dy),
+        ),
         z as f64,
     ])
 }
@@ -184,8 +192,18 @@ fn centroid_2d(target: &Array2<bool>, spacing_mm: [f64; 3]) -> KwaversResult<(f6
     let mut count = 0.0;
     for ([ix, iy], active) in target.indexed_iter() {
         if *active {
-            sum_x += *centered_sample_position(nx, ix as f64, dx).as_base();
-            sum_y += *centered_sample_position(ny, iy as f64, dy).as_base();
+            sum_x += *centered_sample_position(
+                nx,
+                ix as f64,
+                gaia_cartesian::AxisSpacing::from_length(dx),
+            )
+            .as_base();
+            sum_y += *centered_sample_position(
+                ny,
+                iy as f64,
+                gaia_cartesian::AxisSpacing::from_length(dy),
+            )
+            .as_base();
             count += 1.0;
         }
     }

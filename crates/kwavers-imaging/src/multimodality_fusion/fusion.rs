@@ -1,6 +1,6 @@
 use super::{FusionParameters, ImageData, MultimodalityFusionMethod, RegistrationTransform};
 use eunomia::FloatElement;
-use gaia_cartesian::{nearest_sample_index, sample_coordinate};
+use gaia_cartesian::{nearest_sample_index, sample_coordinate, AxisSpacing, WorldPosition};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::sample_index;
 use leto::Array3;
@@ -96,7 +96,12 @@ impl FusionEngine {
         Ok(Array3::from_shape_fn(reference.data.shape(), |index| {
             let position: [f64; 3] = core::array::from_fn(|axis| {
                 let (spacing, origin) = reference_axes[axis];
-                sample_coordinate(f64::from_count(index[axis]), spacing, origin)
+                sample_coordinate(
+                    f64::from_count(index[axis]),
+                    WorldPosition::from_base(origin),
+                    AxisSpacing::from_base(spacing),
+                )
+                .base()
             });
             let (x, y, z) = inverse.apply_to_point((position[0], position[1], position[2]));
             let mapped = [x, y, z];

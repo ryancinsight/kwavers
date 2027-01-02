@@ -69,3 +69,7 @@ assert!(mask.iter().any(|&w| w > 0.0));
 ## License
 
 MIT
+
+## Electrical interface in 9.1.0
+
+Use `CmutCell::electrical_port` for checked Electra analysis. The MEMS models share capacitance and sinusoidal dielectric heating with Electra AC. Provide the peak amplitude, measured from zero. The electrical port shares Aequitas 0.14.6 quantities with the workspace. Kwavers retains plate mechanics, acoustic propagation and legacy coupling estimates.

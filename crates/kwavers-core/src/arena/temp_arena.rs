@@ -7,10 +7,9 @@
 // # References
 // - Evans J. (2006). BSDCan Conference, 157–168 (jemalloc arena design).
 
-use mnemosyne_arena::{allocate_large_or_huge, deallocate_large_or_huge};
-use mnemosyne_backend::MemoryBackendWrapper;
+use mnemosyne::Mnemosyne;
 use mnemosyne_core::constants::SEGMENT_ALIGN;
-use mnemosyne_core::types::Segment;
+use std::alloc::{GlobalAlloc, Layout};
 use std::cell::RefCell;
 use std::ptr::NonNull;
 
@@ -40,8 +39,7 @@ use super::field_arena::{ArenaConfig, ArenaStats, FieldArena};
 pub struct BumpAllocator {
     memory: NonNull<u8>,
     offset: RefCell<usize>,
-    total_size: usize,
-    segment_ptr: *mut Segment,
+    layout: Layout,
 }
 
 impl BumpAllocator {
@@ -50,62 +48,53 @@ impl BumpAllocator {
     /// - Propagates any `KwaversError` returned by called functions.
     ///
     pub fn new(size_bytes: usize) -> KwaversResult<Self> {
-        // SAFETY: `size_bytes` is validated by mnemosyne's `is_valid_alloc_request`;
-        // a null user pointer is mapped to the descriptive allocation error below.
-        // mnemosyne allocates at least `SEGMENT_ALIGN` alignment (>= 64 bytes).
-        let user_ptr = unsafe {
-            allocate_large_or_huge::<MemoryBackendWrapper>(size_bytes, SEGMENT_ALIGN, false)
-        };
-        let memory = NonNull::new(user_ptr).ok_or_else(|| {
+        let invalid = || {
             KwaversError::System(crate::error::SystemError::MemoryAllocation {
                 requested_bytes: size_bytes,
-                reason: "Failed to allocate memory for bump allocator".to_owned(),
+                reason: "Invalid bump allocator capacity or allocation failed".to_owned(),
             })
-        })?;
-
-        // SAFETY: Valid pointer to allocated memory.
-        // Segment pointer is stored in metadata slot by allocate_large_or_huge.
-        let segment_ptr = unsafe { *((memory.as_ptr() as *mut *mut Segment).sub(1)) };
-
+        };
+        let layout = Layout::from_size_align(size_bytes, SEGMENT_ALIGN).map_err(|_| invalid())?;
+        if size_bytes == 0 {
+            return Err(invalid());
+        }
+        // SAFETY: layout has nonzero size and valid alignment. Keep it
+        // with the returned block for the matching provider release.
+        let memory = NonNull::new(unsafe { Mnemosyne.alloc(layout) }).ok_or_else(invalid)?;
         Ok(Self {
             memory,
             offset: RefCell::new(0),
-            total_size: size_bytes,
-            segment_ptr,
+            layout,
         })
     }
 
-    /// Allocate `size` bytes with `align`-byte alignment.
+    /// Allocate a nonempty block aligned to a power of two up to the segment alignment.
     ///
-    /// Returns `KwaversError::System` when the pool is exhausted.
     /// # Errors
-    /// - Returns `KwaversError::System` if the precondition for a System-class constraint is violated.
-    ///
-    /// # Panics
-    /// - Panics if `bump allocator pointer must be non-null`.
-    ///
+    /// Returns an allocation error for an invalid request or insufficient space.
     pub fn allocate(&self, size: usize, align: usize) -> KwaversResult<NonNull<u8>> {
         let mut offset = self.offset.borrow_mut();
-        let aligned_offset = (*offset + align - 1) & !(align - 1);
-
-        if aligned_offset + size > self.total_size {
-            return Err(KwaversError::System(
-                crate::error::SystemError::MemoryAllocation {
-                    requested_bytes: size,
-                    reason: format!(
-                        "Bump allocator out of memory: {} requested, {} available",
-                        size,
-                        self.total_size - *offset
-                    ),
-                },
-            ));
+        let invalid = || {
+            KwaversError::System(crate::error::SystemError::MemoryAllocation {
+                requested_bytes: size,
+                reason: format!(
+                    "Invalid or exhausted bump allocation (alignment {align}, {} bytes available)",
+                    self.layout.size() - *offset
+                ),
+            })
+        };
+        if size == 0 || !align.is_power_of_two() || align > self.layout.align() {
+            return Err(invalid());
         }
-
-        // SAFETY: `aligned_offset + size ≤ total_size` (checked above).
-        let ptr = unsafe { self.memory.as_ptr().add(aligned_offset) };
-        *offset = aligned_offset + size;
-
-        Ok(NonNull::new(ptr).expect("bump allocator pointer must be non-null"))
+        let mask = align - 1;
+        let start = offset.checked_add(mask).ok_or_else(invalid)? & !mask;
+        let end = start
+            .checked_add(size)
+            .filter(|&n| n <= self.layout.size())
+            .ok_or_else(invalid)?;
+        *offset = end;
+        // SAFETY: start < end <= layout.size(). The base satisfies align.
+        Ok(unsafe { self.memory.add(start) })
     }
 
     /// Reset the allocator — all previous allocations are invalidated.
@@ -120,17 +109,15 @@ impl BumpAllocator {
 
     /// Total capacity in bytes.
     pub fn total_bytes(&self) -> usize {
-        self.total_size
+        self.layout.size()
     }
 }
 
 impl Drop for BumpAllocator {
     fn drop(&mut self) {
-        // SAFETY: segment_ptr was written by allocate_large_or_huge and is valid.
-        // Recovered via the standard metadata-slot pattern.
-        let _released = unsafe {
-            deallocate_large_or_huge::<MemoryBackendWrapper>(self.memory.as_ptr(), self.segment_ptr)
-        };
+        // SAFETY: this allocator owns the live block returned by
+        // Mnemosyne.alloc with exactly this layout, and releases it once.
+        unsafe { Mnemosyne.dealloc(self.memory.as_ptr(), self.layout) }
     }
 }
 

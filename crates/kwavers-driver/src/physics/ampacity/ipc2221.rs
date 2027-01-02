@@ -1,4 +1,4 @@
-use aequitas_014::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
+use aequitas::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
 
 use crate::board::{Board, NetId};
 use crate::geom::Nm;
@@ -64,17 +64,16 @@ pub fn ampacity_check(
         |n| ElectricCurrent::from_base(current_a(n)),
         TemperatureDifference::from_base(dt_c),
         electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
-        false,
     )
     .into_iter()
     .map(|d| AmpacityDeficit {
         net: d.net,
         actual_mm: d
             .actual
-            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
         required_mm: d
             .required
-            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
     })
     .collect()
 }

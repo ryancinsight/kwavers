@@ -69,9 +69,9 @@ pub fn build_beam_report(
     min_resistor_margin_w: f64,
 ) -> BeamReport {
     BeamReport::metrics(
-        aequitas_014::systems::si::quantities::Pressure::from_base(map.focal_pressure_pa),
-        aequitas_014::systems::si::quantities::Dimensionless::from_base(map.mechanical_index),
+        aequitas::systems::si::quantities::Pressure::from_base(map.focal_pressure_pa),
+        aequitas::systems::si::quantities::Dimensionless::from_base(map.mechanical_index),
         map.grating_lobe_free,
-        aequitas_014::systems::si::quantities::Power::from_base(min_resistor_margin_w),
+        aequitas::systems::si::quantities::Power::from_base(min_resistor_margin_w),
     )
 }

@@ -2,6 +2,7 @@
 #![deny(missing_docs)]
 #![doc = include_str!("../README.md")]
 
+pub mod acoustic_load;
 pub mod audit;
 pub mod board;
 pub mod component_accuracy;
@@ -9,6 +10,12 @@ pub mod component_db;
 pub mod cost;
 pub mod dfm;
 pub mod driver;
+/// Shared typed electrical, receiver, detector and matching APIs for driver clients.
+pub mod electrical {
+    pub use aequitas::systems::si::quantities;
+    pub use electra_ac::{matching, piezo, Complex64, PortImpedance};
+    pub use electra_circuit::{detectors, receiver, ultrasound};
+}
 pub mod error;
 pub mod fabrication;
 pub mod five_level;

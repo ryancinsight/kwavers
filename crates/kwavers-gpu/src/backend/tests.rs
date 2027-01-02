@@ -71,7 +71,6 @@ fn gpu_provider_identity_is_separate_from_kernel_dispatch() {
     );
 }
 
-#[cfg(feature = "cuda-provider")]
 #[test]
 fn cuda_satisfies_provider_identity_without_fake_kernels() {
     use hephaestus_cuda::CudaDevice;
@@ -90,7 +89,6 @@ fn cuda_satisfies_provider_identity_without_fake_kernels() {
     );
 }
 
-#[cfg(feature = "cuda-provider")]
 #[test]
 fn cuda_elementwise_provider_satisfies_only_real_operation_family() {
     fn assert_kernel<P>()
@@ -112,7 +110,6 @@ fn cuda_elementwise_provider_satisfies_only_real_operation_family() {
         CudaElementWiseProvider::new;
 }
 
-#[cfg(feature = "cuda-provider")]
 #[test]
 fn cuda_elementwise_multiply_matches_provider_native_values_when_available() {
     let Ok(provider) = CudaElementWiseProvider::new() else {

@@ -205,7 +205,7 @@ fn stable_dt_resolves_fast_inclusion_and_rejects_invalid_cells() {
     assert!((actual - expected_dt).abs() < 1e-20);
     let params = provider_params(&grid, actual * CFL_SAFETY_FACTOR).unwrap();
     let expected_provider_dt = (0.9 * expected_dt) as f32;
-    assert_eq!(params.dt(), expected_provider_dt);
+    assert_eq!(params.dt().into_base(), expected_provider_dt);
     for index in [[0, 0, 0], [1, 1, 1], [31, 31, 31]] {
         for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
             let previous = medium.sound_speed[index];
