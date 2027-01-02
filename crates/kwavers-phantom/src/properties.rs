@@ -1,6 +1,10 @@
 use super::types::PhantomTissueType;
 use super::PhantomError;
-use hyperion::coefficient::hemoglobin_absorption;
+use aequitas::systems::si::{
+    quantities::{Length, MolarConcentration},
+    units::{MolePerLiter, Nanometer},
+};
+use hyperion::coefficient::{hemoglobin_absorption, HemoglobinConcentrations};
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
 use kwavers_medium::properties::OpticalPropertyData;
 
@@ -22,8 +26,14 @@ pub fn compute_blood_properties(
 
     // Hyperion owns the spectra and the Beer-Lambert conversion, so the
     // extinction lookup and the cm-to-m factor no longer live here.
-    let mu_a = hemoglobin_absorption::<f64>(wavelength_nm, c_hbo2, c_hb)?
-        .in_unit::<aequitas::systems::si::units::PerMeter>();
+    let mu_a = hemoglobin_absorption::<f64>(
+        Length::from_unit::<Nanometer>(wavelength_nm),
+        HemoglobinConcentrations {
+            oxy: MolarConcentration::from_unit::<MolePerLiter>(c_hbo2),
+            deoxy: MolarConcentration::from_unit::<MolePerLiter>(c_hb),
+        },
+    )?
+    .in_unit::<aequitas::systems::si::units::PerMeter>();
 
     // Blood scattering coefficient in SI units (m⁻¹): ~200 cm⁻¹ = 20_000 m⁻¹.
     let mu_s = 20_000.0;

@@ -1,7 +1,10 @@
 //! Tabulated haemoglobin absorption, Grüneisen parameters, photoacoustic
 //! sphere signals, axial resolution and spectroscopic unmixing (chapter 13).
 
-use aequitas::systems::si::units::PerMeter;
+use aequitas::systems::si::{
+    quantities::{Length, ReciprocalLength},
+    units::{Nanometer, PerCentimeter, PerMeter},
+};
 use hyperion::coefficient::{ExtinctionSpectrum, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
 
 /// Natural molar absorption of oxyhaemoglobin (HbO₂), in m⁻¹ per mol/L.
@@ -31,9 +34,14 @@ pub fn hb_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
 #[inline(always)]
 fn at_one_molar(species: &ExtinctionSpectrum, nm: f64) -> f64 {
     // At 1 M the typed absorption is numerically k in m⁻¹/M.
-    species
-        .absorption_at_one_molar(nm)
-        .expect("650–1000 nm and 1 M are inside Hyperion's domain")
+    // hyperion-transport 0.8 retired `absorption_at_one_molar`; this is its
+    // exact composition from the surviving pieces: decadic molar extinction
+    // (M⁻¹·cm⁻¹) at 1 M, converted decadic → napierian (× ln 10) as a
+    // per-centimetre reciprocal length, then read per metre.
+    let decadic_per_cm = species
+        .molar_extinction::<f64>(Length::from_unit::<Nanometer>(nm))
+        .expect("650–1000 nm and 1 M are inside Hyperion's domain");
+    ReciprocalLength::from_unit::<PerCentimeter>(core::f64::consts::LN_10 * decadic_per_cm)
         .in_unit::<PerMeter>()
 }
 

@@ -83,6 +83,20 @@
 pub mod config;
 // Preserve the public packet module paths from the versioned Kwavers API.
 pub use hyperion_photon_mc::{interfaces, photon, scatter};
+
+/// Adapter from a `rand` generator to hyperion-photon-mc's `UniformStream`.
+///
+/// hyperion-photon-mc 0.10 consumes uniform draws through its own trait;
+/// kwavers' launch and trace sampling stays on `rand`, so the seam is this
+/// one-method bridge (both sides draw uniform values on `[0, 1)`).
+pub(super) struct UniformAdapter<'a, R: rand::Rng>(pub &'a mut R);
+
+impl<R: rand::Rng> hyperion_photon_mc::UniformStream for UniformAdapter<'_, R> {
+    #[inline]
+    fn next_unit(&mut self) -> f64 {
+        self.0.gen::<f64>()
+    }
+}
 pub mod result;
 pub mod solver;
 pub mod source;

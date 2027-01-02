@@ -5,11 +5,11 @@
 //! laws described in ADR 044.
 
 use aequitas::systems::si::quantities::{
-    MolarEnergy, MolarHeatCapacity, ReciprocalTime, ThermodynamicTemperature, Time,
+    MolarEnergy, ReciprocalTime, ThermodynamicTemperature, Time,
 };
 use asclepius::{response::thermal::ArrheniusDamage, DamageIntegral, Probability};
 use kwavers_core::{
-    constants::{fundamental::GAS_CONSTANT, thermodynamic::KELVIN_OFFSET_C},
+    constants::thermodynamic::KELVIN_OFFSET_C,
     error::{KwaversError, KwaversResult},
 };
 
@@ -34,10 +34,12 @@ impl AblationKinetics {
         damage_threshold: f64,
         ablation_threshold_c: f64,
     ) -> KwaversResult<Self> {
+        // asclepius 0.10 sources the molar gas constant itself (the SI
+        // MOLAR_GAS_CONSTANT, identical to kwavers' GAS_CONSTANT); the
+        // explicit-R constructor remains available as `with_gas_constant`.
         let law = ArrheniusDamage::new(
             ReciprocalTime::from_base(frequency_factor),
             MolarEnergy::from_base(activation_energy),
-            MolarHeatCapacity::from_base(GAS_CONSTANT),
         )
         .map_err(|source| {
             KwaversError::InvalidInput(format!("invalid ablation kinetics: {source}"))

@@ -1,10 +1,12 @@
 //! Absolute OMLC oracles, independent of the spectra used to perform the fit.
 use aequitas::systems::si::{
-    quantities::{Dimensionless, EnergyPerArea, Length, ReciprocalLength},
-    units::PerMeter,
+    quantities::{Dimensionless, EnergyPerArea, Length, MolarConcentration, ReciprocalLength},
+    units::{MolePerLiter, Nanometer, PerMeter},
 };
 use hyperion::{
-    coefficient::{hemoglobin_absorption, Absorption, InteractionCoefficient},
+    coefficient::{
+        hemoglobin_absorption, Absorption, HemoglobinConcentrations, InteractionCoefficient,
+    },
     quantity::{EnergyFluence, PathLength},
     transport::absorbed_energy_density,
 };
@@ -121,9 +123,15 @@ fn absolute_concentrations_from_independent_measurements() {
     close(fit[0] / (fit[0] + fit[1]), 0.7);
     for (w, expected) in nm.into_iter().zip(mu) {
         close(
-            hemoglobin_absorption(w, 0.0014, 0.0006)
-                .unwrap()
-                .in_unit::<PerMeter>(),
+            hemoglobin_absorption(
+                Length::from_unit::<Nanometer>(w),
+                HemoglobinConcentrations {
+                    oxy: MolarConcentration::from_unit::<MolePerLiter>(0.0014),
+                    deoxy: MolarConcentration::from_unit::<MolePerLiter>(0.0006),
+                },
+            )
+            .unwrap()
+            .in_unit::<PerMeter>(),
             expected,
         );
     }

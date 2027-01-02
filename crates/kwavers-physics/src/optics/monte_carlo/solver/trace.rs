@@ -4,7 +4,8 @@ use super::{
     MonteCarloSolver,
 };
 use crate::optics::monte_carlo::SimulationConfig;
-use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
+use crate::optics::monte_carlo::UniformAdapter;
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 
 use hyperion_photon_mc::{
     photon::Photon,
@@ -19,8 +20,8 @@ use std::sync::atomic::AtomicU64;
 // dimensioned so that an unrelated material quantity cannot cross this seam.
 fn attenuation(
     value: aequitas::systems::si::quantities::ReciprocalLength,
-) -> aequitas_photon::systems::si::quantities::ReciprocalLength {
-    aequitas_photon::systems::si::quantities::ReciprocalLength::from_base(value.into_base())
+) -> aequitas::systems::si::quantities::ReciprocalLength {
+    aequitas::systems::si::quantities::ReciprocalLength::from_base(value.into_base())
 }
 
 struct Tissue<'a> {
@@ -92,7 +93,7 @@ impl MonteCarloSolver {
                     collisions: config.max_steps,
                     faces: config.max_steps.saturating_mul(fields.shape.iter().sum()),
                 },
-                rng,
+                &mut UniformAdapter(rng),
             )
             .expect("valid optical transport")
         {

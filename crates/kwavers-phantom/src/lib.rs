@@ -173,7 +173,13 @@ mod tests {
                 minimum,
                 maximum,
             })) => {
-                assert_eq!(value, wavelength);
+                // hyperion 0.8 carries the range as `Length` quantities.
+                let minimum = minimum.in_unit::<aequitas::systems::si::units::Nanometer>();
+                let maximum = maximum.in_unit::<aequitas::systems::si::units::Nanometer>();
+                assert_eq!(
+                    value.in_unit::<aequitas::systems::si::units::Nanometer>(),
+                    wavelength
+                );
                 assert!(wavelength < minimum || wavelength > maximum);
             }
             Err(error) => panic!("expected a wavelength error, got {error:?}"),

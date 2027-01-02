@@ -4,7 +4,7 @@
 
 use super::{mass_action_si, ROSSpecies, RadicalKinetics};
 use aequitas::systems::si::quantities::{MolarConcentration, Time};
-use horae::integration::{step_implicit_into, BackwardEuler, ImplicitWorkspace};
+use horae::integration::{step_implicit_into, BackwardEuler, ImplicitWorkspace, ResidualTolerance};
 use horae::system::{ExplicitSystem, ImplicitSystem};
 use horae::time::{Instant, StepSize};
 
@@ -287,7 +287,7 @@ fn implicit_step(
         state,
         output,
         workspace,
-        NEWTON_TOL,
+        ResidualTolerance::absolute(NEWTON_TOL),
     )
     .is_ok()
         && output.iter().copied().all(valid_nonnegative)

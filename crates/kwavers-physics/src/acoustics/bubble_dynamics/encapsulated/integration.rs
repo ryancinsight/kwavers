@@ -14,7 +14,7 @@ use super::model::EncapsulatedShellModel;
 use crate::acoustics::bubble_dynamics::acoustic_pressure::InstantaneousPressure;
 use crate::acoustics::bubble_dynamics::bubble_state::BubbleState;
 use aequitas::systems::si::quantities::Time;
-use horae::adaptive::{AdaptiveController, AdaptiveReport, StepDecision};
+use horae::adaptive::{AdaptiveController, AdaptiveObservation, AdaptiveReport, StepDecision};
 use horae::integration::tableau::DormandPrince;
 use horae::integration::{step_embedded_into, EmbeddedOutputs, StepWorkspace};
 use horae::system::ExplicitSystem;
@@ -145,7 +145,16 @@ where
             return None;
         }
         let norm = (error[0] / radius).hypot(error[1] / (velocity.abs() + self.velocity_scale));
-        let report = self.controller.assess::<4>(step, norm, 0.0).ok()?;
+        let report = self
+            .controller
+            .assess::<4>(
+                step,
+                AdaptiveObservation {
+                    absolute_error: norm,
+                    reference_scale: 0.0,
+                },
+            )
+            .ok()?;
         let end = taken.end().into_time().into_base();
         let knot = trial.knot(end, next).ok()?;
         Some((report, knot))

@@ -1,4 +1,4 @@
-use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::scatter::{
     cross, get_perpendicular, normalize, sample_isotropic_direction,
@@ -95,7 +95,7 @@ impl PhotonSource {
                 // Sample uniformly on unit sphere
                 Photon {
                     position: origin.map(Length::from_base),
-                    direction: sample_isotropic_direction(rng),
+                    direction: sample_isotropic_direction(&mut super::UniformAdapter(rng)),
                     weight: Dimensionless::from_base(1.),
                 }
             }

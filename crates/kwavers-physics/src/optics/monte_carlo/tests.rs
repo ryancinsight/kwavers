@@ -1,6 +1,6 @@
 use super::*;
 use crate::optics::monte_carlo::config::SimulationConfig;
-use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::{grid::next_face, scatter::*};
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
@@ -33,7 +33,8 @@ fn test_cross_product() {
 #[test]
 fn test_sample_isotropic_direction() {
     let mut rng = rand::thread_rng();
-    let dir = sample_isotropic_direction(&mut rng).map(Dimensionless::into_base);
+    let dir =
+        sample_isotropic_direction(&mut UniformAdapter(&mut rng)).map(Dimensionless::into_base);
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     assert!((len - 1.0).abs() < 1e-6);
 }
@@ -128,7 +129,11 @@ fn test_scatter_photon_isotropic() {
         weight: Dimensionless::from_base(1.),
     };
 
-    scatter_photon(&mut photon, Dimensionless::from_base(0.), &mut rng);
+    scatter_photon(
+        &mut photon,
+        Dimensionless::from_base(0.),
+        &mut UniformAdapter(&mut rng),
+    );
 
     let len = (photon.direction[0] * photon.direction[0]
         + photon.direction[1] * photon.direction[1]
@@ -177,7 +182,11 @@ fn test_scatter_photon_forward_hg_mean_cosine() {
             direction: [0.0, 0.0, 1.0].map(Dimensionless::from_base),
             weight: Dimensionless::from_base(1.),
         };
-        scatter_photon(&mut photon, Dimensionless::from_base(G), &mut rng);
+        scatter_photon(
+            &mut photon,
+            Dimensionless::from_base(G),
+            &mut UniformAdapter(&mut rng),
+        );
         // For initial direction [0,0,1], perp1 and perp2 lie in the xy plane,
         // so new_dir[2] = cos_theta exactly.
         mean_cos_theta += photon.direction[2].into_base();
