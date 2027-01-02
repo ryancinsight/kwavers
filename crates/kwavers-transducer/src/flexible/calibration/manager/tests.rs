@@ -1,9 +1,24 @@
 //! Regression tests for [`CalibrationManager`] (#1356, #1357, #1359).
 
-use super::CalibrationManager;
+use super::super::{
+    units::{Millimeter, Millisecond},
+    Time,
+};
+use super::{CalibrationManager, Instant, Length, Point, Position};
+
+fn at(t: f64) -> Instant<f64> {
+    Instant::new(Time::from_base(t)).expect("finite instant")
+}
+fn metres(x: f64) -> Length<f64> {
+    Length::from_base(x)
+}
+fn origin() -> Point {
+    [Position::from_base(0.0); 3]
+}
+
 use kwavers_core::error::{KwaversError, NumericalError};
 use kwavers_grid::Grid;
-use leto::{Array2, Array3};
+use leto::Array3;
 
 /// Deterministic standard-normal samples (xorshift64* + Box–Muller), so the
 /// tracking tests do not depend on a random-number crate.
@@ -43,16 +58,16 @@ fn kalman_filter_beats_raw_measurements_on_constant_velocity_track() {
         } else {
             0.01f64.mul_add(-(t - 5.0), 0.05)
         };
-        let mut measured = Array2::zeros([1, 3]);
-        measured[[0, 0]] = sigma.mul_add(noise.sample(), truth);
-        measured[[0, 1]] = sigma * noise.sample();
-        measured[[0, 2]] = sigma * noise.sample();
+        let mut measured = vec![origin(); 1];
+        measured[0][0] = Position::from_base(sigma.mul_add(noise.sample(), truth));
+        measured[0][1] = Position::from_base(sigma * noise.sample());
+        measured[0][2] = Position::from_base(sigma * noise.sample());
         let filtered = manager
-            .process_external_tracking(&measured, sigma, t)
+            .process_external_tracking(&measured, metres(sigma), at(t))
             .expect("tracking update");
         if t >= 1.0 {
-            raw_sq += (measured[[0, 0]] - truth).powi(2);
-            filtered_sq += (filtered[[0, 0]] - truth).powi(2);
+            raw_sq += (measured[0][0].into_base() - truth).powi(2);
+            filtered_sq += (filtered[0][0].into_base() - truth).powi(2);
             count += 1.0;
         }
     }
@@ -162,89 +177,96 @@ fn self_calibration_thresholds_on_rms_and_separates_by_half_wavelength() {
 #[test]
 fn kalman_independent_elements_and_axes() {
     let (mut batch, mut single) = (CalibrationManager::new(), CalibrationManager::new());
-    let mut many = Array2::zeros([3, 3]);
-    let mut one = Array2::zeros([1, 3]);
+    let mut many = vec![origin(); 3];
+    let mut one = vec![origin(); 1];
     for time in [0.0, 0.01, 0.2, 0.201, 0.5] {
-        many[[0, 1]] = time * 100.0;
-        many[[1, 2]] = 7.0 - time;
-        many[[2, 0]] = time - 8.0;
-        one[[0, 2]] = many[[1, 2]];
+        many[0][1] = Position::from_base(time * 100.0);
+        many[1][2] = Position::from_base(7.0 - time);
+        many[2][0] = Position::from_base(time - 8.0);
+        one[0][2] = many[1][2];
         let got = batch
-            .process_external_tracking(&many, 0.1, time)
+            .process_external_tracking(&many, metres(0.1), at(time))
             .expect("batch");
         let expected = single
-            .process_external_tracking(&one, 0.1, time)
+            .process_external_tracking(&one, metres(0.1), at(time))
             .expect("one");
-        assert_eq!(got[[1, 2]], expected[[0, 2]]);
-        assert_eq!(got[[1, 0]], 0.0);
-        assert_eq!(got[[2, 2]], 0.0);
+        assert_eq!(got[1][2], expected[0][2]);
+        assert_eq!(got[1][0], Position::from_base(0.0));
+        assert_eq!(got[2][2], Position::from_base(0.0));
     }
 }
 
 #[test]
 fn kalman_frame_noise_and_epoch() {
     let mut manager = CalibrationManager::new();
-    let mut frame = Array2::zeros([1, 3]);
-    frame[[0, 0]] = 2.0;
+    let mut frame = vec![origin(); 1];
+    frame[0][0] = Position::from_base(2.0);
     let first = manager
-        .process_external_tracking(&frame, 1.0, 0.0)
+        .process_external_tracking(&frame, metres(1.0), at(0.0))
         .expect("epoch");
-    assert_eq!(first[[0, 0]], 1.0);
-    frame[[0, 0]] = 8.0;
+    assert_eq!(first[0][0], Position::from_base(1.0));
+    frame[0][0] = Position::from_base(8.0);
     let second = manager
-        .process_external_tracking(&frame, 0.0, 1.0)
+        .process_external_tracking(&frame, metres(0.0), at(1.0))
         .expect("exact");
-    assert_eq!(second[[0, 0]], 8.0);
+    assert_eq!(second[0][0], Position::from_base(8.0));
     assert_eq!(manager.data().geometry_history.len(), 2);
-    assert_eq!(manager.data().geometry_history[0].positions[[0, 0]], 1.0);
+    assert_eq!(
+        manager.data().geometry_history[0].positions[0][0],
+        Position::from_base(1.0)
+    );
 }
 
 #[test]
 fn kalman_failure_is_atomic_and_buffers_are_reused() {
     let mut manager = CalibrationManager::new();
-    let mut frame = Array2::zeros([2, 3]);
-    for shape in [[0, 3], [2, 2], [2, 4]] {
+    let mut frame = vec![origin(); 2];
+    {
+        // Column count is now part of the point type.
         assert!(manager
-            .process_external_tracking(&Array2::zeros(shape), 0.1, 1.0)
+            .process_external_tracking(&[], metres(0.1), at(1.0))
             .is_err());
     }
     for noise in [-0.1, f64::NAN, f64::INFINITY, f64::MAX, f64::MIN_POSITIVE] {
         assert!(manager
-            .process_external_tracking(&frame, noise, 0.0)
+            .process_external_tracking(&frame, metres(noise), at(0.0))
             .is_err());
     }
     assert!(manager.kalman_state.is_none());
     manager
-        .process_external_tracking(&frame, 0.0, 0.0)
+        .process_external_tracking(&frame, metres(0.0), at(0.0))
         .expect("initial");
     let before = manager.kalman_state.as_ref().expect("initialized");
     let buffers = (before.tracks.as_ptr(), before.spare.as_ptr());
     let tracks = before.tracks.clone();
     let covariance = before.covariance;
-    for time in [0.0, -1.0, f64::INFINITY, f64::NAN, f64::MAX] {
+    for t in [f64::INFINITY, f64::NAN] {
+        assert!(Instant::new(Time::from_base(t)).is_err());
+    }
+    for time in [0.0, -1.0, f64::MAX] {
         assert!(manager
-            .process_external_tracking(&frame, 0.1, time)
+            .process_external_tracking(&frame, metres(0.1), at(time))
             .is_err());
     }
     assert!(manager
-        .process_external_tracking(&Array2::zeros([1, 3]), 0.1, 0.1)
+        .process_external_tracking(&[origin()], metres(0.1), at(0.1))
         .is_err());
-    frame[[0, 0]] = 1.0;
+    frame[0][0] = Position::from_base(1.0);
     for bad in [f64::NAN, f64::INFINITY, f64::MAX] {
         // The last finite case overflows velocity after a valid first row.
-        frame[[1, 2]] = bad;
+        frame[1][2] = Position::from_base(bad);
         assert!(manager
-            .process_external_tracking(&frame, 0.0, 0.01)
+            .process_external_tracking(&frame, metres(0.0), at(0.01))
             .is_err());
     }
     let unchanged = manager.kalman_state.as_ref().expect("prior");
     assert_eq!(unchanged.tracks, tracks);
     assert_eq!(unchanged.covariance, covariance);
     assert_eq!(manager.data().geometry_history.len(), 1);
-    assert_eq!(manager.last_calibration_time, 0.0);
-    frame[[1, 2]] = 0.0;
+    assert_eq!(manager.last_calibration_time, at(0.0));
+    frame[1][2] = Position::from_base(0.0);
     manager
-        .process_external_tracking(&frame, 0.0, 0.01)
+        .process_external_tracking(&frame, metres(0.0), at(0.01))
         .expect("retry");
     let updated = manager.kalman_state.as_ref().expect("updated");
     assert_eq!(buffers, (updated.spare.as_ptr(), updated.tracks.as_ptr()));
@@ -255,51 +277,76 @@ fn kalman_matches_exact_rational_conditioning() {
     // Exact Schur complements over the rationals, q = 1/100. Vary the
     // observation sigma and the step, starting at a positive timestamp.
     let mut manager = CalibrationManager::new();
-    let mut frame = Array2::zeros([1, 3]);
+    let mut frame = vec![origin(); 1];
     for (t, sigma, z, expected) in [
         (0.5, 0.5, 2.0, 1.666_701_385_272_367_6),
         (0.625, 0.25, -1.0, -0.435_984_831_155_685_26),
         (0.875, 0.125, 3.0, 2.554_651_714_508_654),
     ] {
-        frame[[0, 0]] = z;
+        frame[0][0] = Position::from_base(z);
         let output = manager
-            .process_external_tracking(&frame, sigma, t)
+            .process_external_tracking(&frame, metres(sigma), at(t))
             .expect("valid");
-        assert!((output[[0, 0]] - expected).abs() < 1e-14);
+        assert!((output[0][0].into_base() - expected).abs() < 1e-14);
     }
     let state = manager.kalman_state.as_ref().expect("posterior");
-    let block = state.covariance.rows();
-    assert!((state.tracks[0].velocity[0] - 5.201_277_093_490_056).abs() < 1e-14);
-    assert!((block[0][0] - 0.013_740_725_275_099_641).abs() < 1e-14);
-    assert!((block[1][0] - 0.026_355_878_533_977_188).abs() < 1e-14);
-    assert!((block[1][1] - 0.351_753_692_978_764_47).abs() < 1e-14);
+    let block = state.covariance;
+    assert!((state.tracks[0].velocity[0].into_base() - 5.201_277_093_490_056).abs() < 1e-14);
+    assert!((block.position().into_base() - 0.013_740_725_275_099_641).abs() < 1e-14);
+    assert!((block.cross().into_base() - 0.026_355_878_533_977_188).abs() < 1e-14);
+    assert!((block.velocity().into_base() - 0.351_753_692_978_764_47).abs() < 1e-14);
 }
 
 #[test]
 fn kalman_reuses_geometry_without_aliasing_history_or_partial_writes() {
     let mut manager = CalibrationManager::new();
-    let mut frame = Array2::zeros([4096, 3]);
-    let mut output = Array2::zeros([4096, 3]);
-    let address = std::ptr::from_ref(&output[[0, 0]]);
-    frame[[0, 1]] = 2.0;
+    let mut frame = vec![origin(); 4096];
+    let mut output = vec![origin(); 4096];
+    let address = std::ptr::from_ref(&output[0][0]);
+    frame[0][1] = Position::from_base(2.0);
     manager
-        .process_external_tracking_into(&frame, 0.0, 0.0, &mut output)
+        .process_external_tracking_into(&frame, metres(0.0), at(0.0), &mut output)
         .expect("initial");
-    frame[[0, 1]] = 8.0;
-    frame[[4095, 2]] = f64::MAX;
+    frame[0][1] = Position::from_base(8.0);
+    frame[4095][2] = Position::from_base(f64::MAX);
     assert!(manager
-        .process_external_tracking_into(&frame, 0.0, 0.01, &mut output)
+        .process_external_tracking_into(&frame, metres(0.0), at(0.01), &mut output)
         .is_err());
-    assert_eq!(output[[0, 1]], 2.0);
+    assert_eq!(output[0][1], Position::from_base(2.0));
     assert_eq!(manager.data().geometry_history.len(), 1);
-    frame[[4095, 2]] = 0.0;
+    frame[4095][2] = Position::from_base(0.0);
     assert!(manager
-        .process_external_tracking_into(&frame, 0.0, 0.01, &mut Array2::zeros([3, 3]))
+        .process_external_tracking_into(&frame, metres(0.0), at(0.01), &mut [origin(); 3])
         .is_err());
     manager
-        .process_external_tracking_into(&frame, 0.0, 0.01, &mut output)
+        .process_external_tracking_into(&frame, metres(0.0), at(0.01), &mut output)
         .expect("retry");
-    assert_eq!(output[[0, 1]], 8.0);
-    assert_eq!(address, std::ptr::from_ref(&output[[0, 0]]));
-    assert_eq!(manager.data().geometry_history[0].positions[[0, 1]], 2.0);
+    assert_eq!(output[0][1], Position::from_base(8.0));
+    assert_eq!(address, std::ptr::from_ref(&output[0][0]));
+    assert_eq!(
+        manager.data().geometry_history[0].positions[0][1],
+        Position::from_base(2.0)
+    );
+}
+
+#[test]
+fn kalman_scaled_units_confidence_and_timestamp() {
+    let mut manager = CalibrationManager::new();
+    let t = Instant::new(Time::from_unit::<Millisecond>(125.0)).expect("finite");
+    let sigma = Length::from_unit::<Millimeter>(1.0);
+    let z = [[Position::from_base(0.012); 3]];
+    let result = manager
+        .process_external_tracking(&z, sigma, t)
+        .expect("metric");
+    let control = CalibrationManager::new()
+        .process_external_tracking(&z, metres(0.001), at(0.125))
+        .expect("SI");
+    assert_eq!(result, control);
+    let snapshot = &manager.data().geometry_history[0];
+    assert_eq!(snapshot.timestamp, at(0.125));
+    assert_eq!(
+        snapshot.confidence[0],
+        super::Dimensionless::from_base(1.0 / 1.001)
+    );
+    assert_eq!(manager.get_confidence(), snapshot.confidence[0]);
 }

@@ -3,24 +3,25 @@
 //! This module handles the geometric representation and deformation state
 //! of flexible transducer arrays.
 
+use super::calibration::{calibration_epoch, Dimensionless as Score, Instant};
 use aequitas::systems::si::quantities::{
-    Dimensionless, EnergyPerVolume, Length, Pressure, ReciprocalLength, Time,
+    Dimensionless, EnergyPerVolume, Length, Pressure, ReciprocalLength,
 };
 use aequitas::systems::si::units::{JoulePerCubicMeter, Meter, Pascal, PerMeter};
-use leto::{Array1, Array2};
+use leto::Array2;
 use serde::{Deserialize, Serialize};
 
 /// Geometry state of the flexible transducer array
 #[derive(Debug, Clone)]
 pub struct GeometryState {
-    /// Current element positions [x, y, z] for each element
+    /// Dense SI mesh coordinates in metres for beamforming and grid kernels (ADR 070).
     pub element_positions: Array2<f64>,
     /// Element orientations (normal vectors)
     pub element_normals: Array2<f64>,
     /// Confidence values for position estimates (0-1)
-    pub position_confidence: Array1<f64>,
+    pub position_confidence: Vec<Score<f64>>,
     /// Timestamp of last geometry update.
-    pub timestamp: Time<f64>,
+    pub timestamp: Instant<f64>,
     /// Deformation state
     pub deformation: DeformationState,
 }
@@ -52,8 +53,8 @@ impl GeometryState {
         Self {
             element_positions: positions,
             element_normals: normals,
-            position_confidence: Array1::ones([num_elements]),
-            timestamp: Time::from_unit::<aequitas::systems::si::units::Second>(0.0),
+            position_confidence: vec![Score::from_base(1.0); num_elements],
+            timestamp: calibration_epoch(),
             deformation: DeformationState::default(),
         }
     }
