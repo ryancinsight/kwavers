@@ -209,58 +209,56 @@ impl MemoryOptimizer {
 /// Memory pool for efficient allocation
 #[derive(Debug)]
 pub struct PerfMemoryPool {
+    // Own the allocation. Only the aligned window in spare capacity is used.
     buffer: Vec<u8>,
+    start: usize,
+    size: usize,
     offset: usize,
     alignment: usize,
 }
 
 impl PerfMemoryPool {
-    /// Create a new memory pool
+    /// Keep the requested payload capacity, reserving up to alignment - 1
+    /// extra bytes for the leading gap. An unrepresentable or unavailable
+    /// backing allocation creates an empty pool.
     #[must_use]
     pub fn new(size: usize, alignment: usize) -> Self {
-        Self {
-            buffer: vec![0u8; size],
+        let alignment = alignment.max(1);
+        let mut pool = Self {
+            buffer: Vec::new(),
+            start: 0,
+            size: 0,
             offset: 0,
-            alignment: alignment.max(1),
+            alignment,
+        };
+        if size == 0 {
+            return pool;
         }
+        let Some(bytes) = size.checked_add(alignment - 1) else {
+            return pool;
+        };
+        if pool.buffer.try_reserve_exact(bytes).is_err() {
+            return pool;
+        }
+        // A byte vector has no stronger alignment guarantee. Compute the
+        // gap once, keeping the original allocation pointer for all loans.
+        let rem = pool.buffer.as_ptr().addr() % alignment;
+        let start = if rem == 0 { 0 } else { alignment - rem };
+        pool.buffer.spare_capacity_mut()[start..start + size].fill(std::mem::MaybeUninit::new(0));
+        pool.start = start;
+        pool.size = size;
+        pool
     }
 
-    /// Allocate from the pool
+    /// Allocate from the aligned payload. Failure leaves the cursor intact.
     pub fn allocate(&mut self, size: usize) -> Option<*mut u8> {
-        // Align the offset safely without divide-by-zero or wraparound.
-        let align = self.alignment.max(1);
-        let aligned_offset = self.offset.checked_next_multiple_of(align)?;
-        let new_offset = aligned_offset.checked_add(size)?;
-
-        if new_offset > self.buffer.len() {
+        let offset = self.offset.checked_next_multiple_of(self.alignment)?;
+        let end = offset.checked_add(size)?;
+        if end > self.size || self.size == 0 {
             return None;
         }
-
-        // SAFETY: Memory pool allocation with pointer arithmetic and alignment
-        //   - Alignment: aligned_offset = ⌈offset / alignment⌉ × alignment
-        //   - Bounds check: aligned_offset + size ≤ buffer.len() (checked before pointer arithmetic)
-        //   - Pointer arithmetic: buffer.as_mut_ptr().add(aligned_offset) within buffer bounds
-        //   - Lifetime: Returned pointer valid until pool is dropped or reset
-        //   - No individual deallocation: Pool allocations freed together at reset/drop
-        // INVARIANTS:
-        //   - Precondition: size > 0 (zero-size allocations handled separately)
-        //   - Precondition: aligned_offset + size ≤ buffer.len() (checked, returns None on overflow)
-        //   - Postcondition: ptr is aligned to self.alignment
-        //   - Postcondition: offset updated to aligned_offset + size (monotonic increase)
-        // ALTERNATIVES:
-        //   - Vec<u8> per allocation
-        //   - Rejection: Heap allocation overhead defeats pool purpose
-        //   - Bump allocator with separate buffer
-        //   - Rejection: PerfMemoryPool is a specialized bump allocator with reset capability
-        // PERFORMANCE:
-        //   - Allocation: O(1), ~2-3 cycles (alignment + bounds check + pointer bump)
-        //   - Reset: O(1), just resets offset to 0 (no deallocation)
-        //   - Use case: Per-frame allocations in real-time rendering/simulation
-        #[allow(unsafe_code)]
-        let ptr = unsafe { self.buffer.as_mut_ptr().add(aligned_offset) };
-        self.offset = new_offset;
-
-        Some(ptr)
+        self.offset = end;
+        Some(self.buffer.as_mut_ptr().wrapping_add(self.start + offset))
     }
 
     /// Reset the pool for reuse
@@ -467,5 +465,21 @@ mod tests {
 
         let mut overflow_pool = PerfMemoryPool::new(16, 8);
         assert!(overflow_pool.allocate(usize::MAX).is_none());
+    }
+
+    #[test]
+    fn pool_aligns_the_returned_address_and_preserves_cursor_on_failure() {
+        assert!(PerfMemoryPool::new(8, usize::MAX).allocate(1).is_none());
+        // Successive odd moduli and a page boundary exercise byte-aligned bases.
+        for align in [3, 5, 7, 11, 64, 4096] {
+            let mut pool = PerfMemoryPool::new(3 * align, align);
+            let p = pool.allocate(1).expect("initial request fits");
+            assert_eq!(p.addr() % align, 0);
+            assert!(pool.allocate(usize::MAX).is_none());
+            assert_eq!(pool.allocate(1), Some(p.wrapping_add(align)));
+            pool.reset();
+            assert_eq!(pool.allocate(3 * align), Some(p));
+            assert!(pool.allocate(1).is_none());
+        }
     }
 }
