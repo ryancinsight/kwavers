@@ -35,6 +35,7 @@ discovery.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import tempfile
@@ -130,6 +131,17 @@ def check() -> int:
             file=sys.stderr,
         )
         return 1
+
+    # RITK JPEG and Codecs must share the same Raster and DCT chain.
+    # An older transitive path can reintroduce a second Eunomia scalar type.
+    packages = json.loads(completed.stdout)["packages"]
+    registry = "registry+https://github.com/rust-lang/crates.io-index"
+    for name in ("consus-raster", "apollo-dctdst-core", "eunomia", "aequitas"):
+        matches = [p for p in packages if p["name"] == name]
+        if len(matches) != 1 or matches[0]["source"] != registry:
+            ids = [p["id"] for p in matches]
+            print(f"error: expected one crates.io identity for {name}, found {ids}", file=sys.stderr)
+            return 1
 
     print("Cargo.lock resolves under --locked outside the Atlas overlay.")
     return 0

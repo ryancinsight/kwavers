@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "10.0.0"
+version = "11.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "10.0.0"
+version = "11.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-gpu"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "aequitas",
  "apollo-fft",
@@ -2944,7 +2944,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-imaging"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas",
  "coeus-core",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -3154,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "aequitas",
  "eunomia 0.14.7",
@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "aequitas",
  "asclepius",
