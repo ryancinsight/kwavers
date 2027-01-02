@@ -332,7 +332,10 @@ mod tests {
         }
         let cpu = delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
             .expect("CPU reference");
-        let provider = WgpuBeamformingProvider::new().expect("physical GPU required");
+        let provider = WgpuBeamformingProvider::new().expect("WGPU adapter required");
+        let device = provider.device.device().clone();
+        let gaussian = Beamforming3dApodizationWindow::Gaussian { sigma: 0.5 };
+        let tapered_cpu = delay_and_sum_cpu(&rf, &config, &gaussian).unwrap();
         let mut processor = BeamformingProcessor3D::with_provider(config, provider)
             .expect("production WGPU processor");
         let gpu = processor
@@ -369,6 +372,48 @@ mod tests {
             "physical reflector peak {peak:?}"
         );
         assert!(gpu[[21, 11, 37]] > 18.0);
+
+        // Repeat the full three-frame reconstruction with a nonuniform aperture.
+        // Time host setup through readback, excluding warm-up and validation.
+        let algorithm = BeamformingAlgorithm3D::DelayAndSum {
+            dynamic_focusing: false,
+            apodization: gaussian,
+            sub_volume_size: None,
+        };
+        let allocator = || {
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            device
+                .generate_allocator_report()
+                .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes))
+        };
+        drop(processor.process_volume(&rf, &algorithm).unwrap());
+        let before = allocator();
+        let mut timings = [std::time::Duration::ZERO; 9];
+        let mut max_error = 0.0f32;
+        let mut tapered_peak = 0;
+        for elapsed in &mut timings {
+            let start = std::time::Instant::now();
+            let tapered = processor.process_volume(&rf, &algorithm).unwrap();
+            *elapsed = start.elapsed();
+            let mut peak_value = f32::NEG_INFINITY;
+            for (index, (&actual, &reference)) in tapered.iter().zip(tapered_cpu.iter()).enumerate()
+            {
+                if actual > peak_value {
+                    peak_value = actual;
+                    tapered_peak = index;
+                }
+                let error = (actual - reference).abs();
+                assert!(error <= 1e-3 * reference.abs() + 1e-2);
+                max_error = max_error.max(error);
+            }
+            assert_eq!(tapered_peak, (21 * 31 + 11) * 51 + 37);
+        }
+        let after = allocator();
+        timings.sort_unstable();
+        eprintln!("Gaussian compounded DAS voxels={} rectangular_peak={peak:?} gaussian_peak_index={tapered_peak} max_error={max_error} median={:?} device_bytes_allocated_reserved={before:?}->{after:?}", gpu.len(), timings[4]);
+        if let (Some((warm, _)), Some((end, _))) = (before, after) {
+            assert!(end <= warm, "device allocations grew after warmup");
+        }
     }
 
     /// The positive axial voxel is in range for every delay in both kernels.

@@ -37,25 +37,50 @@ impl<'a> DelaySumGPU<'a> {
             bind_group_layout,
         }
     }
+}
 
-    /// Create element position array for the 3D transducer aperture.
-    ///
-    /// Returns flat `[x₀, y₀, z₀, x₁, y₁, z₁, …]` for the GPU buffer.
-    pub(super) fn create_element_positions(&self) -> Vec<f32> {
-        let mut element_positions = Vec::new();
-        for ex in 0..self.config.num_elements_3d.0 {
-            for ey in 0..self.config.num_elements_3d.1 {
-                for ez in 0..self.config.num_elements_3d.2 {
-                    let x = ((self.config.num_elements_3d.0 - 1) as f32).mul_add(-0.5, ex as f32)
-                        * self.config.element_spacing_3d.0 as f32;
-                    let y = ((self.config.num_elements_3d.1 - 1) as f32).mul_add(-0.5, ey as f32)
-                        * self.config.element_spacing_3d.1 as f32;
-                    let z = ((self.config.num_elements_3d.2 - 1) as f32).mul_add(-0.5, ez as f32)
-                        * self.config.element_spacing_3d.2 as f32;
-                    element_positions.extend_from_slice(&[x, y, z]);
-                }
+/// Both kernels overwrite each in-bounds voxel. Avoid uploading a host volume
+/// of zeros and use the same byte count for the readback buffer.
+#[cfg(feature = "gpu")]
+fn output_buffer(
+    device: &wgpu::Device,
+    config: &BeamformingConfig3D,
+) -> kwavers_core::error::KwaversResult<wgpu::Buffer> {
+    let (x, y, z) = config.volume_dims;
+    let size = [x, y, z]
+        .into_iter()
+        .try_fold(size_of::<f32>(), usize::checked_mul)
+        .filter(|&bytes| {
+            bytes > 0 && bytes as u64 <= device.limits().max_storage_buffer_binding_size
+        })
+        .ok_or_else(|| {
+            kwavers_core::error::KwaversError::InvalidInput(
+                "invalid 3D DAS output buffer size".into(),
+            )
+        })?;
+    Ok(device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("3D DAS output"),
+        size: size as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    }))
+}
+
+/// Match C-order RF channels and weights. Each triple is tightly packed for WGSL.
+#[cfg(feature = "gpu")]
+fn element_positions(config: &BeamformingConfig3D) -> Vec<[f32; 3]> {
+    let (nx, ny, nz) = config.num_elements_3d;
+    let (dx, dy, dz) = config.element_spacing_3d;
+    let mut positions = Vec::with_capacity(nx * ny * nz);
+    for ex in 0..nx {
+        let x = ((nx - 1) as f32).mul_add(-0.5, ex as f32) * dx as f32;
+        for ey in 0..ny {
+            let y = ((ny - 1) as f32).mul_add(-0.5, ey as f32) * dy as f32;
+            for ez in 0..nz {
+                let z = ((nz - 1) as f32).mul_add(-0.5, ez as f32) * dz as f32;
+                positions.push([x, y, z]);
             }
         }
-        element_positions
     }
+    positions
 }
