@@ -54,13 +54,9 @@ pub fn pulser_edge_checks(budget: &EnergyBudgetReport) -> [BeamCheck; 2] {
         .filter(|&&l| l)
         .count();
     [
-        BeamCheck::Edge(
-            aequitas_014::systems::si::quantities::Dimensionless::from_base(if well_formed {
-                worst_ratio
-            } else {
-                f64::NAN
-            }),
-        ),
+        BeamCheck::Edge(aequitas::systems::si::quantities::Dimensionless::from_base(
+            if well_formed { worst_ratio } else { f64::NAN },
+        )),
         BeamCheck::Limited(well_formed.then_some(limited), tiles),
     ]
 }

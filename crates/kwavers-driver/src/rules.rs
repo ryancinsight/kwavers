@@ -6,7 +6,7 @@
 //! [`crate::cost::PhysicsCost`], which turns the creepage distance into a spatial gradient rather
 //! than a post-route DRC check.
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Area, Dimensionless, ElectricPotential, ElectricalImpedance, Frequency, Length, Time,
 };
 pub use electra_board::rules::{CreepageRule, DielectricGrade, ViaPolicy};

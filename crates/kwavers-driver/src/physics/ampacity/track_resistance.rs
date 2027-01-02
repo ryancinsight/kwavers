@@ -1,4 +1,4 @@
-use aequitas_014::systems::si::quantities::Length;
+use aequitas::systems::si::quantities::Length;
 use electra_ac::conductor::Resistivity;
 
 use super::ipc2221::COPPER_RESISTIVITY_OHM_M;

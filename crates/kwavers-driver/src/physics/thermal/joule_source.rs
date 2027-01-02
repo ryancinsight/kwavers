@@ -1,6 +1,6 @@
 //! Joule-heating source term from routed tracks, delegating to [`mod@electra_board_field::thermal::joule_source`].
 
-use aequitas_014::systems::si::quantities::{ElectricCurrent, Length};
+use aequitas::systems::si::quantities::{ElectricCurrent, Length};
 use electra_ac::conductor::Resistivity;
 
 use crate::geom::GridSpec;

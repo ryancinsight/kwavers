@@ -1,6 +1,6 @@
 //! Electro-thermal solve family, delegating to [`electra_board_field::thermal`].
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     ElectricCurrent, Length, Power, ThermalConductivity, VolumetricPowerDensity,
 };
 use electra_ac::conductor::Resistivity;

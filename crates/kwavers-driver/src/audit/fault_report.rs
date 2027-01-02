@@ -370,7 +370,7 @@ impl FaultReport {
             diff_pair_pad_entry_length_violations: ef.diff_pair_pad_entry_length_violations,
             diff_pair_total_length_mismatch_mm: ef
                 .diff_pair_total_length_mismatch
-                .in_unit::<aequitas_014::systems::si::units::Millimeter>(
+                .in_unit::<aequitas::systems::si::units::Millimeter>(
             ),
             charge_recycling_violations,
             pulse_skip_violations,
@@ -467,10 +467,9 @@ impl FaultReport {
                 .diff_pair_stitching_cap_symmetry_violations,
             diff_pair_pad_entry_mismatch_violations: self.diff_pair_pad_entry_mismatch_violations,
             diff_pair_pad_entry_length_violations: self.diff_pair_pad_entry_length_violations,
-            diff_pair_total_length_mismatch:
-                aequitas_014::systems::si::quantities::Length::from_unit::<
-                    aequitas_014::systems::si::units::Millimeter,
-                >(self.diff_pair_total_length_mismatch_mm),
+            diff_pair_total_length_mismatch: aequitas::systems::si::quantities::Length::from_unit::<
+                aequitas::systems::si::units::Millimeter,
+            >(self.diff_pair_total_length_mismatch_mm),
             diff_pair_keepout_violations: self.diff_pair_keepout_violations,
             high_speed_edge_violations: self.high_speed_edge_violations,
             high_speed_component_edge_violations: self.high_speed_component_edge_violations,

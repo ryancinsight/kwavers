@@ -79,7 +79,7 @@ impl CoOpt {
         self,
         dissipation: fn(
             &electra_board::place::FootprintDef,
-        ) -> aequitas_014::systems::si::quantities::Power,
+        ) -> aequitas::systems::si::quantities::Power,
     ) -> electra_board_field::pipeline::CoOpt {
         electra_board_field::pipeline::CoOpt {
             rounds: self.rounds,

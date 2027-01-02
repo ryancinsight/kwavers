@@ -1,6 +1,6 @@
 //! IR-drop solver on a routed power net, delegating to [`mod@electra_board_field::thermal::ir_drop`].
 
-use aequitas_014::systems::si::quantities::ElectricCurrent;
+use aequitas::systems::si::quantities::ElectricCurrent;
 use electra_ac::conductor::Resistivity;
 
 use crate::board::{Board, NetId};
