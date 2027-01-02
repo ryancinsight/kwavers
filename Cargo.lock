@@ -74,9 +74,9 @@ checksum = "50728490b66730cd4c31f60e94bcc7e28cbbecd088a0896fa4356eae549dbcaf"
 
 [[package]]
 name = "aequitas"
-version = "0.14.6"
+version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d42d4fef1566aae9bf1d1b4047979430d43911dc6f0eac0db4659a2f9cce1cc8"
+checksum = "d790e7231acbcdb13c0e4bcda1e9e4777d1f7612c080efbd4440c838d2e41bae"
 dependencies = [
  "eunomia",
  "serde",
@@ -85,9 +85,9 @@ dependencies = [
 
 [[package]]
 name = "aequitas-python"
-version = "0.7.2"
+version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf0570a00e69885051d67805e3433d2b393aa46f615ca1267965a763f64f3448"
+checksum = "cb69937f09b50ee672e25731bc7be0eeacd255ce7f4d3e1f54afc8f35ce5bfdf"
 dependencies = [
  "aequitas",
  "pyo3",
@@ -1429,14 +1429,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
 name = "eunomia"
-version = "0.14.7"
+version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a56b98027f5f989424ab80552281062843861204697a1624931558ced6db8b6"
+checksum = "726119ab4264cb0f5164ed2436cc2f76b906df3f2f8ed178fe2050f69e1caae3"
 dependencies = [
  "eunomia-derive",
  "libm",
@@ -1618,9 +1618,9 @@ dependencies = [
 
 [[package]]
 name = "gaia-mesh"
-version = "0.17.3"
+version = "0.17.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d963cfc78313f36f1c3da2d6ac01f7024a282dab5c264608a676db80f3913a12"
+checksum = "2c46df0aa655f2f5ff231fc9c0716b46acf8dd9a7900d64ec39ffc4102ac77ac"
 dependencies = [
  "aequitas",
  "consus-zip",
@@ -2802,8 +2802,6 @@ dependencies = [
  "mnemosyne-heap 0.14.2",
  "mnemosyne-memory 0.17.2",
  "mnemosyne-memory-core 0.9.3",
- "moirai-core 0.15.1",
- "moirai-executor 0.15.1",
  "moirai-parallel 0.15.1",
  "ritk-registration",
  "serde",
@@ -5019,7 +5017,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6092,7 +6090,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6439,7 +6437,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7195,7 +7193,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
