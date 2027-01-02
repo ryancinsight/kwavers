@@ -51,17 +51,17 @@ leto-special = { package = "leto-ops", version = "0.61.0", default-features = fa
 # `kwavers-core` consumes the arena, backend, and memory-core seam directly
 # (`crates/kwavers-core/src/arena/**`) â€” see ADR 0006 Â§Failure modes for the
 # `mnemosyne::scratch::ScratchElement for eunomia::Complex<f64>` coupling point.
-mnemosyne-arena = { version = "0.7.2" }
-mnemosyne-backend = { version = "0.6.0" }
+mnemosyne-arena = { version = "0.14.3" }
+mnemosyne-backend = { version = "0.11.3" }
 # mnemosyne-core is the public crate name; maps to mnemosyne-memory-core package internally.
-mnemosyne-core = { version = "0.3.0", package = "mnemosyne-memory-core" }
+mnemosyne-core = { version = "0.9.3", package = "mnemosyne-memory-core" }
 # mnemosyne-heap owns NUMA memory-policy execution (bind / interleave / first-touch).
-mnemosyne-heap = { version = "0.7.0" }
+mnemosyne-heap = { version = "0.14.2" }
 # mnemosyne-memory is the allocator facade: the `Mnemosyne` global allocator
 # every Kwavers process installs. Atlas providers use the registry
 # allocator family so their arenas and scratch buffers share
 # one crate identity.
-mnemosyne = { version = "0.10.2", package = "mnemosyne-memory" }
+mnemosyne = { version = "0.17.2", package = "mnemosyne-memory" }
 eunomia = { version = "0.12.1", default-features = false, features = ["std"] }
 numpy = "0.30"
 iris = { package = "iris-viz", version = "0.2.7" }
