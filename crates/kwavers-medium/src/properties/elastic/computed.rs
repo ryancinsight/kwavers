@@ -4,10 +4,15 @@
 //! only adapts the stored Lamé pair and density into the typed call and unwraps
 //! the quantity back to `f64` for the existing medium API.
 
-use aequitas::systems::si::quantities::{MassDensity, Pressure};
-use proteus::elastic::IsotropicModuli;
+use aequitas::systems::si::quantities::{ElasticModulus, MassDensity};
+use proteus::elastic::{IsotropicModuli, LameLambda, ShearModulus};
 
 use super::ElasticPropertyData;
+
+/// Panic message for the construction-validated Lamé pair invariant (see
+/// [`ElasticPropertyData::isotropic_moduli`]).
+const VALIDATED_LAME_PAIR: &str = "ElasticPropertyData Lamé pair is validated at construction; \
+     mutating public fields outside the positive-definite domain is a caller bug";
 
 impl ElasticPropertyData {
     /// Rebuild the provider moduli from the stored Lamé pair.
@@ -19,14 +24,11 @@ impl ElasticPropertyData {
     /// rejected — a caller bug, not a derivation failure.
     #[inline]
     fn isotropic_moduli(&self) -> IsotropicModuli<f64> {
-        IsotropicModuli::<f64>::from_lame(
-            Pressure::from_base(self.lambda),
-            Pressure::from_base(self.mu),
-        )
-        .expect(
-            "ElasticPropertyData Lamé pair is validated at construction; \
-             mutating public fields outside the positive-definite domain is a caller bug",
-        )
+        let lame_lambda =
+            LameLambda::new(ElasticModulus::from_base(self.lambda)).expect(VALIDATED_LAME_PAIR);
+        let shear_modulus =
+            ShearModulus::new(ElasticModulus::from_base(self.mu)).expect(VALIDATED_LAME_PAIR);
+        IsotropicModuli::<f64>::from_lame(lame_lambda, shear_modulus).expect(VALIDATED_LAME_PAIR)
     }
 
     /// Young's modulus `E = μ(3λ + 2μ)/(λ + μ)` (Pa).

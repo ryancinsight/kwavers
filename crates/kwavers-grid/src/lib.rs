@@ -9,7 +9,9 @@ pub mod geometry;
 // field_ops moved to domain/field/operations.rs
 use aequitas::systems::si::quantities::Length;
 use eunomia::FloatElement;
-use gaia_cartesian::{sample_coordinate, uniform_displacement, GridAxisError, UniformGrid};
+use gaia_cartesian::{
+    sample_coordinate, uniform_displacement, AxisSpacing, GridAxisError, UniformGrid, WorldPosition,
+};
 use kwavers_math::fft::kspace;
 pub mod operators;
 pub mod simple_config;
@@ -205,7 +207,7 @@ impl Grid {
     #[inline]
     pub fn coordinates_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
         let geometry = self.prepare_local_cell_lookup().ok()?;
-        let [i, j, k] = geometry.locate_including_upper([x, y, z])?;
+        let [i, j, k] = geometry.locate_including_upper([x, y, z].map(WorldPosition::from_base))?;
         Some((i, j, k))
     }
 
@@ -221,8 +223,8 @@ impl Grid {
     pub fn prepare_local_cell_lookup(&self) -> Result<UniformGrid<3>, GridAxisError> {
         UniformGrid::try_new(
             [self.nx, self.ny, self.nz],
-            [self.dx, self.dy, self.dz],
-            self.origin,
+            self.origin.map(WorldPosition::from_base),
+            [self.dx, self.dy, self.dz].map(AxisSpacing::from_base),
         )
     }
 
@@ -280,19 +282,34 @@ impl Grid {
     /// Local x-coordinate of grid index `i` in metres, measured from grid origin.
     #[inline(always)]
     pub fn x(&self, i: usize) -> f64 {
-        sample_coordinate(f64::from_count(i), self.dx, self.origin[0])
+        sample_coordinate(
+            f64::from_count(i),
+            WorldPosition::from_base(self.origin[0]),
+            AxisSpacing::from_base(self.dx),
+        )
+        .base()
     }
 
     /// Local y-coordinate of grid index `j` in metres, measured from grid origin.
     #[inline(always)]
     pub fn y(&self, j: usize) -> f64 {
-        sample_coordinate(f64::from_count(j), self.dy, self.origin[1])
+        sample_coordinate(
+            f64::from_count(j),
+            WorldPosition::from_base(self.origin[1]),
+            AxisSpacing::from_base(self.dy),
+        )
+        .base()
     }
 
     /// Local z-coordinate of grid index `k` in metres, measured from grid origin.
     #[inline(always)]
     pub fn z(&self, k: usize) -> f64 {
-        sample_coordinate(f64::from_count(k), self.dz, self.origin[2])
+        sample_coordinate(
+            f64::from_count(k),
+            WorldPosition::from_base(self.origin[2]),
+            AxisSpacing::from_base(self.dz),
+        )
+        .base()
     }
 
     /// Local (x, y, z) coordinates of grid point `(i, j, k)` in metres.

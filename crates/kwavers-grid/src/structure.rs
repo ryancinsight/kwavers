@@ -6,7 +6,7 @@ pub use super::bounds::Bounds;
 use super::coordinates::sample_index;
 use super::error::GridError;
 use eunomia::FloatElement;
-use gaia_cartesian::{sample_coordinate, GridAxisError, UniformGrid};
+use gaia_cartesian::{sample_coordinate, AxisSpacing, GridAxisError, UniformGrid, WorldPosition};
 use leto::Array3;
 use log::debug;
 
@@ -221,9 +221,24 @@ impl Grid {
     #[inline]
     pub fn indices_to_coordinates(&self, i: usize, j: usize, k: usize) -> (f64, f64, f64) {
         (
-            sample_coordinate(f64::from_count(i), self.dx, self.origin[0]),
-            sample_coordinate(f64::from_count(j), self.dy, self.origin[1]),
-            sample_coordinate(f64::from_count(k), self.dz, self.origin[2]),
+            sample_coordinate(
+                f64::from_count(i),
+                WorldPosition::from_base(self.origin[0]),
+                AxisSpacing::from_base(self.dx),
+            )
+            .base(),
+            sample_coordinate(
+                f64::from_count(j),
+                WorldPosition::from_base(self.origin[1]),
+                AxisSpacing::from_base(self.dy),
+            )
+            .base(),
+            sample_coordinate(
+                f64::from_count(k),
+                WorldPosition::from_base(self.origin[2]),
+                AxisSpacing::from_base(self.dz),
+            )
+            .base(),
         )
     }
 
@@ -252,7 +267,14 @@ impl Grid {
             GridDimension::Y => (self.ny, self.dy, self.origin[1]),
             GridDimension::Z => (self.nz, self.dz, self.origin[2]),
         };
-        (0..count).map(move |i| sample_coordinate(f64::from_count(i), spacing, origin))
+        (0..count).map(move |i| {
+            sample_coordinate(
+                f64::from_count(i),
+                WorldPosition::from_base(origin),
+                AxisSpacing::from_base(spacing),
+            )
+            .base()
+        })
     }
 
     /// Locate the cell containing a physical position relative to the grid origin.
@@ -279,8 +301,8 @@ impl Grid {
     pub fn prepare_cell_lookup(&self) -> Result<UniformGrid<3>, GridAxisError> {
         UniformGrid::try_new(
             [self.nx, self.ny, self.nz],
-            [self.dx, self.dy, self.dz],
-            self.origin,
+            self.origin.map(WorldPosition::from_base),
+            [self.dx, self.dy, self.dz].map(AxisSpacing::from_base),
         )
     }
 
@@ -290,6 +312,7 @@ impl Grid {
         position: [f64; 3],
     ) -> Option<(usize, usize, usize)> {
         let geometry = self.prepare_cell_lookup().ok()?;
+        let position = position.map(WorldPosition::from_base);
         let [i, j, k] = if INCLUDE_UPPER_FACE {
             geometry.locate_including_upper(position)?
         } else {
@@ -301,7 +324,7 @@ impl Grid {
     #[inline]
     pub(crate) fn contains_position(&self, position: [f64; 3]) -> bool {
         self.prepare_cell_lookup()
-            .is_ok_and(|geometry| geometry.contains(position))
+            .is_ok_and(|geometry| geometry.contains(position.map(WorldPosition::from_base)))
     }
 
     /// Create a zero-initialized field with grid dimensions

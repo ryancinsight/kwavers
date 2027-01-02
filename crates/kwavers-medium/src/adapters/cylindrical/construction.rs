@@ -60,21 +60,23 @@ impl<'a, M: Medium> CylindricalMediumProjection<'a, M> {
                 let x = r;
                 let y = 0.0;
 
-                let [i, j, k] = sampling.locate_including_upper([x, y, z]).ok_or_else(|| {
-                    KwaversError::Config(ConfigError::InvalidValue {
-                        parameter: "cylindrical topology".to_owned(),
-                        value: format!(
-                            "iz={}, ir={} -> x={}, y={}, z={} (out of bounds)",
-                            iz, ir, x, y, z
-                        ),
-                        constraint: format!(
-                            "Coordinates must be within grid bounds: ({}, {}, {})",
-                            grid.x(grid.nx),
-                            grid.y(grid.ny),
-                            grid.z(grid.nz)
-                        ),
-                    })
-                })?;
+                let [i, j, k] = sampling
+                    .locate_including_upper([x, y, z].map(gaia_cartesian::WorldPosition::from_base))
+                    .ok_or_else(|| {
+                        KwaversError::Config(ConfigError::InvalidValue {
+                            parameter: "cylindrical topology".to_owned(),
+                            value: format!(
+                                "iz={}, ir={} -> x={}, y={}, z={} (out of bounds)",
+                                iz, ir, x, y, z
+                            ),
+                            constraint: format!(
+                                "Coordinates must be within grid bounds: ({}, {}, {})",
+                                grid.x(grid.nx),
+                                grid.y(grid.ny),
+                                grid.z(grid.nz)
+                            ),
+                        })
+                    })?;
 
                 let c = medium.sound_speed(i, j, k).into_base();
                 let rho = medium.density(i, j, k).into_base();
@@ -134,7 +136,9 @@ impl<'a, M: Medium> CylindricalMediumProjection<'a, M> {
                     let x = r;
                     let y = 0.0;
 
-                    if let Some([i, j, k]) = sampling.locate_including_upper([x, y, z]) {
+                    if let Some([i, j, k]) = sampling.locate_including_upper(
+                        [x, y, z].map(gaia_cartesian::WorldPosition::from_base),
+                    ) {
                         let b_over_a = medium.nonlinearity(i, j, k).into_base();
                         nonlin_2d[[iz, ir]] = b_over_a;
 

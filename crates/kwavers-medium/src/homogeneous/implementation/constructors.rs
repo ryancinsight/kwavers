@@ -233,9 +233,17 @@ impl HomogeneousMedium {
         let (lambda, mu) = if c_shear == 0.0 {
             (density * c_compression * c_compression, 0.0)
         } else {
-            let moduli = proteus::elastic::IsotropicModuli::<f64>::from_wave_speeds(
+            let compressional = proteus::elastic::CompressionalWaveSpeed::new(
                 aequitas::systems::si::quantities::Velocity::from_base(c_compression),
+            )
+            .ok()?;
+            let shear = proteus::elastic::ShearWaveSpeed::new(
                 aequitas::systems::si::quantities::Velocity::from_base(c_shear),
+            )
+            .ok()?;
+            let moduli = proteus::elastic::IsotropicModuli::<f64>::from_wave_speeds(
+                compressional,
+                shear,
                 aequitas::systems::si::quantities::MassDensity::from_base(density),
             )
             .ok()?;

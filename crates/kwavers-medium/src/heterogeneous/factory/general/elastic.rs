@@ -104,9 +104,17 @@ impl HeterogeneousFactory {
                     let (lambda_v, mu_v) = if cs == 0.0 {
                         (rho * cp * cp, 0.0)
                     } else {
-                        let moduli = proteus::elastic::IsotropicModuli::<f64>::from_wave_speeds(
+                        let compressional = proteus::elastic::CompressionalWaveSpeed::new(
                             aequitas::systems::si::quantities::Velocity::from_base(cp),
+                        )
+                        .map_err(|e| format!("voxel ({i},{j},{k}) rejected by provider: {e}"))?;
+                        let shear = proteus::elastic::ShearWaveSpeed::new(
                             aequitas::systems::si::quantities::Velocity::from_base(cs),
+                        )
+                        .map_err(|e| format!("voxel ({i},{j},{k}) rejected by provider: {e}"))?;
+                        let moduli = proteus::elastic::IsotropicModuli::<f64>::from_wave_speeds(
+                            compressional,
+                            shear,
                             aequitas::systems::si::quantities::MassDensity::from_base(rho),
                         )
                         .map_err(|e| format!("voxel ({i},{j},{k}) rejected by provider: {e}"))?;

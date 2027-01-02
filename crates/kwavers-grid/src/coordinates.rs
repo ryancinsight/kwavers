@@ -5,22 +5,28 @@
 use crate::structure::{Grid, GridDimension};
 use aequitas::systems::si::quantities::Length;
 use eunomia::FloatElement;
-use gaia_cartesian::{nearest_sample_index, sample_coordinate, uniform_position};
+use gaia_cartesian::{
+    nearest_sample_index, sample_coordinate, uniform_position, AxisSpacing, WorldPosition,
+};
 use leto::{Array1, Array3};
 
 /// Continuous (fractional) sample index of `position` on a uniform axis.
 ///
-/// The inverse of gaia-cartesian's `sample_coordinate(index, spacing,
-/// origin)`: `(position − origin) / spacing`, without rounding or clipping.
+/// The inverse of gaia-cartesian's `sample_coordinate(index, origin,
+/// spacing)`: `(position − origin) / spacing`, without rounding or clipping.
 /// This is the one kwavers copy of the origin-aware inverse; per-axis
 /// lattices that are not a [`Grid`] use it directly, and
 /// [`Grid::continuous_index`] applies it on each axis (kwavers#1729).
-/// gaia-cartesian has no untyped scalar inverse yet; when it gains one,
-/// this should delegate to it.
+/// It delegates to gaia-cartesian's typed `sample_index`, unwrapping the
+/// role newtypes at this f64 boundary.
 #[must_use]
 #[inline]
 pub fn sample_index(position: f64, spacing: f64, origin: f64) -> f64 {
-    (position - origin) / spacing
+    gaia_cartesian::sample_index(
+        WorldPosition::from_base(position),
+        WorldPosition::from_base(origin),
+        AxisSpacing::from_base(spacing),
+    )
 }
 
 /// Coordinate system operations
@@ -198,9 +204,24 @@ impl CoordinateSystem {
             None
         } else {
             Some((
-                sample_coordinate(f64::from_count(i) + 0.5, grid.dx, grid.origin[0]),
-                sample_coordinate(f64::from_count(j) + 0.5, grid.dy, grid.origin[1]),
-                sample_coordinate(f64::from_count(k) + 0.5, grid.dz, grid.origin[2]),
+                sample_coordinate(
+                    f64::from_count(i) + 0.5,
+                    WorldPosition::from_base(grid.origin[0]),
+                    AxisSpacing::from_base(grid.dx),
+                )
+                .base(),
+                sample_coordinate(
+                    f64::from_count(j) + 0.5,
+                    WorldPosition::from_base(grid.origin[1]),
+                    AxisSpacing::from_base(grid.dy),
+                )
+                .base(),
+                sample_coordinate(
+                    f64::from_count(k) + 0.5,
+                    WorldPosition::from_base(grid.origin[2]),
+                    AxisSpacing::from_base(grid.dz),
+                )
+                .base(),
             ))
         }
     }
@@ -222,7 +243,14 @@ impl CoordinateSystem {
         let length =
             *gaia_cartesian::uniform_displacement(n as f64, Length::from_base(d)).as_base();
         Array1::from_shape_fn([n], |[i]| {
-            sample_coordinate(i as f64, d, o) - length / 2.0 + d / 2.0
+            sample_coordinate(
+                i as f64,
+                WorldPosition::from_base(o),
+                AxisSpacing::from_base(d),
+            )
+            .base()
+                - length / 2.0
+                + d / 2.0
         })
     }
 
@@ -250,7 +278,14 @@ impl CoordinateSystem {
             let origin = Length::from_base(offset);
             let spacing = Length::from_base(spacing);
             (0..count)
-                .map(|index| uniform_position(origin, index as f64, spacing).into_base())
+                .map(|index| {
+                    uniform_position(
+                        WorldPosition::from_length(origin),
+                        AxisSpacing::from_length(spacing),
+                        index as f64,
+                    )
+                    .base()
+                })
                 .collect::<Vec<_>>()
         };
         let xs = positions(nx, x_off, dx);
