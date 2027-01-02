@@ -6,7 +6,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_position;
+use gaia_cartesian::{centered_sample_position, AxisSpacing};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SkinPoint2 {
@@ -49,8 +49,8 @@ pub(crate) fn nearest_external_skin_point(
                 continue;
             }
             let point = SkinPoint2 {
-                x_m: *centered_sample_position(nx, ix as f64, dx).as_base(),
-                y_m: *centered_sample_position(ny, iy as f64, dy).as_base(),
+                x_m: centered_sample_position(nx, ix as f64, AxisSpacing::from_length(dx)).base(),
+                y_m: centered_sample_position(ny, iy as f64, AxisSpacing::from_length(dy)).base(),
             };
             let distance = (point.x_m - focus_x_m).hypot(point.y_m - focus_y_m);
             if distance < best_distance {

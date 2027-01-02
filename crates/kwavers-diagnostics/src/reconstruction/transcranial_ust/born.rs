@@ -2,7 +2,7 @@
 
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
-use gaia_cartesian::centered_sample_position;
+use gaia_cartesian::{centered_sample_position, AxisSpacing};
 use kwavers_core::error::KwaversResult;
 use kwavers_solver::inverse::linear_born_inversion::{
     dense::{
@@ -196,8 +196,10 @@ fn active_voxels(medium: &AcousticSlice) -> Vec<ActiveVoxel> {
                 active.push(ActiveVoxel {
                     ix,
                     iy,
-                    x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                    y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                    x_m: centered_sample_position(nx, ix as f64, AxisSpacing::from_length(spacing))
+                        .base(),
+                    y_m: centered_sample_position(ny, iy as f64, AxisSpacing::from_length(spacing))
+                        .base(),
                     z_m: medium.slice_offset_m,
                     target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                 });

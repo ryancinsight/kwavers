@@ -6,7 +6,7 @@
 
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
-use gaia_cartesian::centered_sample_position;
+use gaia_cartesian::{centered_sample_position, AxisSpacing};
 use kwavers_core::error::KwaversResult;
 use kwavers_solver::inverse::linear_born_inversion::{
     high_pass_enhance_volume, pcg_invert, VolumeOperator, VolumeVoxel,
@@ -179,9 +179,24 @@ fn active_voxels(medium: &AcousticVolume) -> Vec<VolumeVoxel> {
                         ix,
                         iy,
                         iz,
-                        x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                        y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
-                        z_m: *centered_sample_position(nz, iz as f64, spacing).as_base(),
+                        x_m: centered_sample_position(
+                            nx,
+                            ix as f64,
+                            AxisSpacing::from_length(spacing),
+                        )
+                        .base(),
+                        y_m: centered_sample_position(
+                            ny,
+                            iy as f64,
+                            AxisSpacing::from_length(spacing),
+                        )
+                        .base(),
+                        z_m: centered_sample_position(
+                            nz,
+                            iz as f64,
+                            AxisSpacing::from_length(spacing),
+                        )
+                        .base(),
                         target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                         attenuation_np_per_m_mhz: medium.attenuation_np_per_m_mhz[[ix, iy, iz]],
                     });

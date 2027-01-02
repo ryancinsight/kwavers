@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_position;
+use gaia_cartesian::{centered_sample_position, AxisSpacing};
 
 use super::super::abdominal3d::coord_convert::exterior_air_mask;
 use super::super::AnatomyKind;
@@ -83,9 +83,9 @@ fn source_frame_grid_point_m(idx: GridIndex, volume: &Nonlinear3dVolume, n: usiz
     let y = source_axis_index(idx.y, bounds[2], bounds[3], n);
     let z = source_axis_index(idx.z, bounds[4], bounds[5], n);
     Point3 {
-        x_m: *centered_sample_position(nx, x, dx).as_base(),
-        y_m: *centered_sample_position(ny, y, dy).as_base(),
-        z_m: *centered_sample_position(nz, z, dz).as_base(),
+        x_m: centered_sample_position(nx, x, AxisSpacing::from_length(dx)).base(),
+        y_m: centered_sample_position(ny, y, AxisSpacing::from_length(dy)).base(),
+        z_m: centered_sample_position(nz, z, AxisSpacing::from_length(dz)).base(),
     }
 }
 

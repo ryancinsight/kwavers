@@ -1,5 +1,5 @@
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_index;
+use gaia_cartesian::{centered_sample_index, AxisSpacing, WorldPosition};
 use leto::{Array2, Array3};
 
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -11,8 +11,16 @@ pub fn centered_origin_2d(nx: usize, ny: usize) -> (f64, f64) {
     let unit_spacing = Length::from_base(1.0);
     let origin = Length::from_base(0.0);
     (
-        centered_sample_index(nx, origin, unit_spacing),
-        centered_sample_index(ny, origin, unit_spacing),
+        centered_sample_index(
+            nx,
+            WorldPosition::from_length(origin),
+            AxisSpacing::from_length(unit_spacing),
+        ),
+        centered_sample_index(
+            ny,
+            WorldPosition::from_length(origin),
+            AxisSpacing::from_length(unit_spacing),
+        ),
     )
 }
 

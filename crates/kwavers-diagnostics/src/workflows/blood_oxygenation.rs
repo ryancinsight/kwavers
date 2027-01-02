@@ -1,6 +1,12 @@
-use aequitas::systems::si::units::PerMeter;
+use aequitas::systems::si::{
+    quantities::{Length, MolarConcentration, ReciprocalLength},
+    units::{MolePerLiter, Nanometer, PerCentimeter, PerMeter},
+};
 use anyhow::{Context, Result};
-use hyperion::coefficient::{hemoglobin_absorption, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
+use hyperion::coefficient::{
+    hemoglobin_absorption, ExtinctionSpectrum, HemoglobinConcentrations, DEOXYHEMOGLOBIN,
+    OXYHEMOGLOBIN,
+};
 use kwavers_analysis::signal_processing::spectroscopy::{SpectralUnmixer, SpectralUnmixingConfig};
 use leto::{Array2, Array3};
 
@@ -89,8 +95,7 @@ pub fn estimate_oxygenation(
         // Use the same natural absorption law as the forward model, at 1 M.
         // Diagnostics accepts Hyperion's full range, including 532 nm.
         for (column, species) in [OXYHEMOGLOBIN, DEOXYHEMOGLOBIN].iter().enumerate() {
-            extinction_matrix[[i, column]] = species
-                .absorption_at_one_molar(wavelength)
+            extinction_matrix[[i, column]] = absorption_at_one_molar(*species, wavelength)
                 .with_context(|| format!("no tabulated absorption at {wavelength} nm"))?
                 .in_unit::<PerMeter>();
         }
@@ -186,10 +191,31 @@ const VENOUS_OXYGEN_SATURATION: f64 = 0.75;
 fn blood_absorption(wavelength_nm: f64, so2: f64) -> Result<f64> {
     let oxy = BLOOD_HEMOGLOBIN_MOLAR * so2;
     let deoxy = BLOOD_HEMOGLOBIN_MOLAR * (1.0 - so2);
-    let coefficient = hemoglobin_absorption::<f64>(wavelength_nm, oxy, deoxy)
-        .map_err(|error| anyhow::anyhow!("{error}"))
-        .with_context(|| format!("blood absorption at {wavelength_nm} nm"))?;
+    let coefficient = hemoglobin_absorption::<f64>(
+        Length::from_unit::<Nanometer>(wavelength_nm),
+        HemoglobinConcentrations {
+            oxy: MolarConcentration::from_unit::<MolePerLiter>(oxy),
+            deoxy: MolarConcentration::from_unit::<MolePerLiter>(deoxy),
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))
+    .with_context(|| format!("blood absorption at {wavelength_nm} nm"))?;
     Ok(coefficient.in_unit::<PerMeter>())
+}
+
+/// Natural absorption coefficient at 1 M, recomposed from the tabulated
+/// decadic molar extinction exactly as hyperion-transport 0.3's retired
+/// `ExtinctionSpectrum::absorption_at_one_molar` defined it.
+fn absorption_at_one_molar(
+    spectrum: ExtinctionSpectrum,
+    wavelength_nm: f64,
+) -> Option<ReciprocalLength<f64>> {
+    spectrum
+        .molar_extinction::<f64>(Length::from_unit::<Nanometer>(wavelength_nm))
+        .ok()
+        .map(|decadic| {
+            ReciprocalLength::from_unit::<PerCentimeter>(decadic * std::f64::consts::LN_10)
+        })
 }
 
 #[cfg(test)]

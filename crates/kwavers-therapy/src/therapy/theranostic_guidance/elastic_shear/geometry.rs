@@ -4,7 +4,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, Array3};
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_position;
+use gaia_cartesian::{centered_sample_position, AxisSpacing};
 
 use super::super::geometry::Point2;
 
@@ -49,8 +49,8 @@ pub(super) fn mask_points_m(mask: &Array2<bool>, spacing_m: f64) -> KwaversResul
 pub(super) fn index_point_m(ix: usize, iy: usize, dims: [usize; 2], spacing_m: f64) -> Point2 {
     let spacing = Length::from_base(spacing_m);
     Point2 {
-        x_m: *centered_sample_position(dims[0], ix as f64, spacing).as_base(),
-        y_m: *centered_sample_position(dims[1], iy as f64, spacing).as_base(),
+        x_m: centered_sample_position(dims[0], ix as f64, AxisSpacing::from_length(spacing)).base(),
+        y_m: centered_sample_position(dims[1], iy as f64, AxisSpacing::from_length(spacing)).base(),
     }
 }
 

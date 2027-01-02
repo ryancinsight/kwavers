@@ -1,7 +1,6 @@
 //! Body, target, and inversion mask construction for nonlinear 3-D volumes.
 
-use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_index;
+use gaia_cartesian::{centered_sample_index, AxisSpacing, WorldPosition};
 use std::collections::VecDeque;
 
 use leto::{Array3, SliceArg};
@@ -186,7 +185,11 @@ fn synthetic_brain_target(
         [index[0] as f64, index[1] as f64, index[2] as f64]
     } else {
         centroid_float(body, None).unwrap_or(
-            [centered_sample_index(n, Length::from_base(0.0), Length::from_base(1.0)); 3],
+            [centered_sample_index(
+                n,
+                WorldPosition::from_base(0.0),
+                AxisSpacing::from_base(1.0),
+            ); 3],
         )
     };
     let rx = (6.0e-3 / spacing_m).max(1.3);
