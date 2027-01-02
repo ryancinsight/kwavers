@@ -96,12 +96,12 @@ jobs:
           cargo fmt -p kwavers-driver -- --check || status=1
           cargo fmt --manifest-path scripts/tests/driver_consumer/Cargo.toml -- --check || status=1
           exit "$status"
-      - name: Rehearse packaged consumer with registry dependencies
+      - name: Rehearse packaged Driver and workspace providers
         if: ${{ !cancelled() }}
         run: |
           version=$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("crates/kwavers-driver/Cargo.toml").read_text())["package"]["version"])')
-          cargo package --locked -p kwavers-driver
-          python3 scripts/tests/driver_consumer/replay.py --cargo-test \
+          python3 scripts/tests/driver_consumer/cohort.py
+          python3 scripts/tests/driver_consumer/replay.py --cargo-test --cohort \
             --archive "target/package/kwavers-driver-${version}.crate" \
             --output "$RUNNER_TEMP/driver-results"
           cat "$RUNNER_TEMP/driver-results/results.json"
