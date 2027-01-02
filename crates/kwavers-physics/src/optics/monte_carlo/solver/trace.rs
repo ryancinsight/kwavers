@@ -1,8 +1,5 @@
 //! Adapt Kwavers source, grid and energy tallies to Hyperion packet transport.
-use super::{
-    tally::{atomic_add, Fields},
-    MonteCarloSolver,
-};
+use super::{tally::LocalTally, MonteCarloSolver};
 use crate::optics::monte_carlo::SimulationConfig;
 use aequitas::systems::si::quantities::{Dimensionless, Length};
 
@@ -13,7 +10,6 @@ use hyperion_photon_mc::{
     },
 };
 use rand::Rng;
-use std::sync::atomic::AtomicU64;
 
 // Both versions store reciprocal length in inverse metres. Keep both sides
 // dimensioned so that an unrelated material quantity cannot cross this seam.
@@ -66,8 +62,7 @@ impl MonteCarloSolver {
         grid: &PreparedGrid,
         photon: Photon,
         config: &SimulationConfig,
-        fields: &mut Fields<'_>,
-        reflected: &AtomicU64,
+        tally: &mut LocalTally,
         rng: &mut R,
     ) {
         let mode = Estimator::Weighted {
@@ -86,17 +81,17 @@ impl MonteCarloSolver {
             .try_trace(
                 photon,
                 &medium,
-                fields,
+                tally,
                 mode,
                 TraceLimits {
                     collisions: config.max_steps,
-                    faces: config.max_steps.saturating_mul(fields.shape.iter().sum()),
+                    faces: config.max_steps.saturating_mul(tally.shape.iter().sum()),
                 },
                 &mut crate::optics::monte_carlo::source::RngUniformStream(rng),
             )
             .expect("valid optical transport")
         {
-            atomic_add(reflected, weight.into_base());
+            tally.reflected_weight += weight.into_base();
         }
     }
 }

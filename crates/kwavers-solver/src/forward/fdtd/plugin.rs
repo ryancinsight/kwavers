@@ -181,23 +181,11 @@ impl crate::plugin::Plugin for FdtdPlugin {
         // Perform time step
         solver.step_forward()?;
 
-        let [nx, ny, nz] = solver.fields.p.shape();
-        let mut pressure =
-            leto::Array3::from_shape_vec((nx, ny, nz), solver.fields.p.iter().copied().collect())
-                .expect("leto pressure field shape must map to ndarray");
-        context
-            .boundary
-            .apply_acoustic(pressure.view_mut(), grid, solver.time_step_index)?;
-        for (dst_value, src_value) in solver
-            .fields
-            .p
-            .as_slice_mut()
-            .expect("leto FDTD pressure field must be contiguous")
-            .iter_mut()
-            .zip(pressure.iter())
-        {
-            *dst_value = *src_value;
-        }
+        context.boundary.apply_acoustic(
+            solver.fields.p.view_mut(),
+            grid,
+            solver.time_step_index,
+        )?;
 
         // Sync output fields from solver state
         copy_field_into_view(

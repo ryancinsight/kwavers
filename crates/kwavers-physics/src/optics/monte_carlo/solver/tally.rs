@@ -1,35 +1,56 @@
 use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::transport::{Cell, Material, Observer};
-use std::sync::atomic::{AtomicU64, Ordering};
-pub(super) struct Fields<'a> {
+
+/// Per-worker non-atomic tally buffer reduced deterministically after transport.
+pub(super) struct LocalTally {
     pub shape: Cell,
-    pub absorbed: &'a [AtomicU64],
-    pub fluence: &'a [AtomicU64],
+    pub absorbed: Vec<f64>,
+    pub fluence: Vec<f64>,
+    pub reflected_weight: f64,
 }
-impl Fields<'_> {
+
+impl LocalTally {
+    pub(super) fn new(shape: Cell, total_voxels: usize) -> Self {
+        Self {
+            shape,
+            absorbed: vec![0.0; total_voxels],
+            fluence: vec![0.0; total_voxels],
+            reflected_weight: 0.0,
+        }
+    }
+
     fn index(&self, [i, j, k]: Cell) -> usize {
         (k * self.shape[1] + j) * self.shape[0] + i
     }
-}
-impl Observer for Fields<'_> {
-    fn segment(&mut self, c: Cell, _: Material, d: Length, w: Dimensionless) {
-        atomic_add(&self.fluence[self.index(c)], (w * d).into_base());
-    }
-    fn absorb(&mut self, c: Cell, w: Dimensionless) {
-        atomic_add(&self.absorbed[self.index(c)], w.into_base());
-    }
-}
-/// Atomic add for f64 (using bits as u64)
-pub(super) fn atomic_add(atomic: &AtomicU64, value: f64) {
-    let mut old = atomic.load(Ordering::Relaxed);
-    loop {
-        let old_f64 = f64::from_bits(old);
-        let new_f64 = old_f64 + value;
-        let new = new_f64.to_bits();
 
-        match atomic.compare_exchange_weak(old, new, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(x) => old = x,
+    pub(super) fn merge_from(&mut self, other: &Self) {
+        for (dst, src) in self.absorbed.iter_mut().zip(&other.absorbed) {
+            *dst += *src;
         }
+        for (dst, src) in self.fluence.iter_mut().zip(&other.fluence) {
+            *dst += *src;
+        }
+        self.reflected_weight += other.reflected_weight;
+    }
+
+    pub(super) fn scale_in_place(&mut self, scale: f64) {
+        for value in &mut self.absorbed {
+            *value *= scale;
+        }
+        for value in &mut self.fluence {
+            *value *= scale;
+        }
+    }
+}
+
+impl Observer for LocalTally {
+    fn segment(&mut self, c: Cell, _: Material, d: Length, w: Dimensionless) {
+        let idx = self.index(c);
+        self.fluence[idx] += (w * d).into_base();
+    }
+
+    fn absorb(&mut self, c: Cell, w: Dimensionless) {
+        let idx = self.index(c);
+        self.absorbed[idx] += w.into_base();
     }
 }
