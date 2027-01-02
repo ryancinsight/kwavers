@@ -99,6 +99,8 @@ fn max_safe_duty_scales_with_thermal_headroom() {
     let dt = TemperatureDifference::from_unit::<Kelvin>;
     // At 10 % duty the board rises 20 K; the 40 K limit allows 2× ⇒ 20 % max duty.
     assert!((max_safe_duty(0.10, dt(20.0), dt(40.0)) - 0.20).abs() < 1e-9);
+    assert_eq!(max_safe_duty(0.1, dt(f64::NAN), dt(40.0)), 0.0);
+    assert_eq!(max_safe_duty(0.1, dt(20.0), dt(f64::NAN)), 0.0);
     // Headroom beyond CW saturates at 1.0.
     assert_eq!(max_safe_duty(0.10, dt(1.0), dt(40.0)), 1.0);
 }
@@ -217,6 +219,12 @@ fn find_best_freq_returns_min_loss() {
         SwitchingScheme::TwoLevel,
     );
     let best = find_best_freq(&sweep).expect("sweep has points");
+    let mut invalid = *best;
+    invalid.edges_settle = false;
+    assert!(find_best_freq(&[invalid]).is_none());
+    invalid.edges_settle = true;
+    invalid.total_device_w = f64::NAN;
+    assert!(find_best_freq(&[invalid]).is_none());
     // All others should have >= total_device_w.
     for p in &sweep {
         assert!(p.total_device_w >= best.total_device_w - 1e-12);
@@ -418,4 +426,66 @@ fn sweep_and_ic_comparison_follow_the_scheme() {
     );
     assert!((comps[1].device_w - 0.5 * comps[0].device_w).abs() < 1e-12);
     assert!(comps[1].efficiency > comps[0].efficiency);
+}
+
+#[test]
+fn programmable_level_sweeps_preserve_energy_and_fail_closed() {
+    use crate::electrical::quantities::Power;
+    for drive_hz in [220e3, 1e6, 2e6, 4e6] {
+        for levels in [2, 3, 4, 5, 6, 9, 32] {
+            let scheme = match levels {
+                2 => SwitchingScheme::TwoLevel,
+                3 => SwitchingScheme::ReturnToZero,
+                n => SwitchingScheme::MultiLevel(MultiLevelDrive::new(n, 1.0).unwrap()),
+            };
+            let point = PulserOp {
+                drive_hz,
+                scheme,
+                duty: 0.125,
+                dwell: DwellPattern::EqualDwell,
+                ..op()
+            };
+            let estimate = point.electrical_dissipation().unwrap();
+            let actual: Power = estimate.dynamic_total;
+            // Independent energy sum over a complete up/down staircase.
+            let steps = (levels - 1) as f64;
+            let expected = 2.0
+                * steps
+                * 0.5
+                * point.c_load_f
+                * (point.v_pp / steps).powi(2)
+                * drive_hz
+                * point.duty;
+            assert!((actual.into_base() - expected).abs() < 1e-13 * expected);
+            assert_eq!(
+                pulser_dissipation(&point),
+                PulserDissipation::from(estimate)
+            );
+            assert_eq!(
+                estimate.edges_settle(),
+                pulser_dissipation(&point).edges_settle()
+            );
+            let invalid = PulserOp {
+                drive_hz: f64::NAN,
+                ..point
+            };
+            assert!(invalid.electrical_dissipation().is_err());
+            assert!(!pulser_dissipation(&invalid).edges_settle());
+        }
+    }
+}
+
+#[test]
+fn borrowed_sweep_keeps_failed_points_in_order() {
+    use crate::electrical::quantities::Frequency;
+    let frequencies = [220e3, f64::NAN, 4e6].map(Frequency::from_base);
+    let mut rows = op().electrical_sweep(&frequencies);
+    assert_eq!(rows.len(), 3);
+    let first = rows.next().unwrap().unwrap();
+    assert!(rows.next().unwrap().is_err());
+    let last = rows.next().unwrap().unwrap();
+    assert!(
+        (last.dynamic_total.into_base() / first.dynamic_total.into_base() - 4e6 / 220e3).abs()
+            < 1e-12
+    );
 }

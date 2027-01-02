@@ -9,7 +9,7 @@ negotiated-congestion router, verifies the result against fabrication and electr
 and emits a deterministic artifact set that ties the generated board back to
 [`kwavers-transducer`](https://docs.rs/kwavers-transducer)'s beam-propagation pipeline.
 
-## Updating to 0.9
+## Updating to 0.11
 
 Follow the [migration notes](CHANGELOG.md) when sharing Electra types or comparing generated layouts. Review both the automatic mounting feature set and the current DRC invocation before using a previously saved report.
 
@@ -19,10 +19,15 @@ General-purpose PCB geometry, grid/rules, routing cost, PathFinder routing, simu
 placement, DFM post-processing, KiCad import/export, SVG rendering, ERC/LVS/audit verification,
 and board-field physics (ampacity, dielectric, PDN budget, SI/EMI, thermal, co-optimization)
 delegate to [`electra`](https://github.com/ryancinsight/electra) (`electra-board`,
-`electra-board-field`, `electra-schematic`, `electra-ac`, and
-`electra-network`). `kwavers-driver` retains the ultrasound-pulser domain layer
-(`physics/acoustic`, `experiment`, `validate/kwavers_beam`, `component_db`, `five_level`,
-`pulse_skip`, `tr_switch`, `manifest`, and `stack`).
+`electra-board-field`, `electra-schematic`, `electra-ac`, `electra-circuit`, and
+`electra-network`). Electra evaluates the high-voltage pulser, charge recycling,
+T/R switch, reactive network and BVD resonances. Driver maps catalog parts and
+waveform dwell policies into the provider. Use `PulserOp::electrical_dissipation`
+for checked, typed results and `kwavers_driver::electrical` for the underlying
+quantity, receiver, detector, matching and pulser APIs. For simulation of
+nonzero dead time, slew limits or output capacitance use Electra's typed
+`HvPulser` directly. The scalar catalog model assumes zero dead time and
+includes output capacitance in its supplied total load.
 
 ## Why not a sequential A\* router
 
@@ -165,3 +170,9 @@ cargo doc -p kwavers-driver --no-deps
 ## License
 
 MIT
+
+### Bidirectional acoustic boundary
+
+Use `acoustic_load::AcousticBoundary` with Electra's `ModalPiezoArray::step_into` and the same mode table. Pass the element face area, fluid specific impedance and one incoming wave pressure per element from the acoustic solver. The incident wave excludes the face's outgoing contribution. The interface projects volume velocity onto each face and returns the negative total fluid pressure to every mode. After a successful step, read `boundary.outgoing()` before dropping the view. Commit swaps two caller-provided buffers. Failed iterations leave the prior output untouched.
+
+This is a normal-incidence plane-wave port. Apply delays, diffraction and mutual propagation in the external field solver. Exclude any radiation loading already represented by the port. The echo regression uses a 32-step propagation delay and a 0.5 pressure reflection coefficient. It checks current feedback against an absorbing control at four frequencies.

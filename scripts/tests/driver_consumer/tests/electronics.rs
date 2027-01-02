@@ -108,3 +108,31 @@ fn signal_delay_and_acoustic_wavelength() {
         near(kwavers_driver::wavelength_m(1540.0, 2e6), 0.00077);
     });
 }
+
+#[test]
+fn provider_quantities_and_slew_limit_cross_the_consumer_boundary() {
+    use kwavers_driver::electrical::{
+        quantities::{Capacitance, Dimensionless, ElectricalImpedance, Frequency, Time},
+        ultrasound::{self, Bipolar, HvPulser, VoltageRange},
+    };
+    let pulser = HvPulser::<Bipolar>::builder()
+        .rails(VoltageRange::bipolar(ElectricPotential::from_base(50.0)).unwrap())
+        .output_stage(OutputStage::resistive(1.0).into())
+        .dead_time(Time::from_base(100e-9))
+        .slew_rate_v_per_s(1e8)
+        .build()
+        .unwrap();
+    let estimate = pulser
+        .try_dissipation(
+            Frequency::from_base(1e6),
+            Dimensionless::from_base(1.0),
+            Capacitance::from_base(1e-9),
+            ElectricPotential::from_base(100.0),
+            ElectricalImpedance::from_base(0.0),
+            ultrasound::DwellPattern::Equal,
+        )
+        .unwrap();
+    assert!(!estimate.edges_settle());
+    assert!(estimate.edge_time.into_base() >= 495e-9);
+    assert!((estimate.step_time.into_base() - 150e-9).abs() < 1e-18);
+}

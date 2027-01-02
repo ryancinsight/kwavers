@@ -16,3 +16,29 @@ pub use cmut::CmutCell;
 pub use comparison::{evaluate_ivus, IvusVerdict, IvusWeights, MutKind};
 pub use crosstalk::{crosstalk_matrix, mutual_radiation_impedance};
 pub use pmut::{PiezoFilm, PmutCell};
+
+use aequitas::systems::si::constants::VACUUM_PERMITTIVITY;
+use aequitas::systems::si::quantities::{
+    Area, Capacitance, Dimensionless, ElectricPotential, Frequency, Length, Power,
+};
+
+pub(crate) fn plate_capacitance(
+    area: Area,
+    spacing: Length,
+    relative: Dimensionless,
+) -> Capacitance {
+    electra_ac::mems::parallel_plate_capacitance(
+        VACUUM_PERMITTIVITY * relative.into_base(),
+        area,
+        spacing,
+    )
+}
+
+fn dielectric_loss(
+    frequency: Frequency,
+    capacitance: Capacitance,
+    peak: ElectricPotential,
+    tangent: Dimensionless,
+) -> Power {
+    electra_ac::mems::dielectric_loss_power(frequency, capacitance, peak, tangent)
+}

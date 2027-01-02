@@ -20,7 +20,8 @@ pub fn within_skew(len_a_m: f64, len_b_m: f64, delay_s_per_m: f64, budget_s: f64
     ((len_a_m - len_b_m).abs() * delay_s_per_m) <= budget_s
 }
 
-/// Rise-time degradation (ps/m) imposed by skin-effect and dielectric losses on a microstrip.
+/// Rise-time degradation (ps/m) imposed by skin-effect and dielectric losses.
+/// Width and height are always in metres, including for traces over 10 mm wide.
 #[must_use]
 pub fn risetime_degradation_ps_per_m(
     w: f64,
@@ -33,10 +34,9 @@ pub fn risetime_degradation_ps_per_m(
     if !freq_hz.is_finite() || freq_hz <= 0.0 {
         return 0.0;
     }
-    let scale = if w > 1.0e-2 { 1.0e-3 } else { 1.0 };
     electra_board_field::si_emi::risetime_degradation(
-        Length::from_base(w * scale),
-        Length::from_base(h * scale),
+        Length::from_base(w),
+        Length::from_base(h),
         Dimensionless::from_base(er),
         Dimensionless::from_base(tan_delta),
         Frequency::from_base(freq_hz),

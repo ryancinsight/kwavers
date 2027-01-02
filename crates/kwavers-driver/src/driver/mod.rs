@@ -48,6 +48,7 @@
 //! * `voltage_range` — the one pulser / T/R-switch voltage-rating convention ([`VoltageRange`],
 //!   [`VoltageDerating`]).
 
+mod adaptive;
 mod compare;
 mod dwell;
 mod pulser;

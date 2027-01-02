@@ -74,9 +74,9 @@ checksum = "50728490b66730cd4c31f60e94bcc7e28cbbecd088a0896fa4356eae549dbcaf"
 
 [[package]]
 name = "aequitas"
-version = "0.14.4"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a9056974be1a07c31c70e1dc112e510618acc9bf03ed5232537091709d2013"
+checksum = "d42d4fef1566aae9bf1d1b4047979430d43911dc6f0eac0db4659a2f9cce1cc8"
 dependencies = [
  "eunomia 0.14.7",
  "serde",
@@ -1276,9 +1276,9 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.15.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474132893417a32f621ffc000046ed909ea6ab23dbd01ce81f186dac5859db5d"
+checksum = "e20622f15081a33cfecfec86547c160f6fc757de45a7015e5a6f0cb636f19536"
 dependencies = [
  "aequitas",
  "electra-network",
@@ -1288,9 +1288,9 @@ dependencies = [
 
 [[package]]
 name = "electra-board"
-version = "0.13.1"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b2a70b0b0c3f2c854f072803d4b1619b3a2ce4aebb9ebade5a20395b39a2d3c"
+checksum = "a10f0a7023adf2201b913e1ecd0a8f35b0f63b872007b8b7e907914d39a1804c"
 dependencies = [
  "aequitas",
  "tyche-core",
@@ -1298,15 +1298,30 @@ dependencies = [
 
 [[package]]
 name = "electra-board-field"
-version = "0.17.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4acfb3422dfdaf889e8cd7b1a61b5985ae34e2b35eacaceef8085e6e133b1a1"
+checksum = "1499f6cb1c6130b8653a42117d923855dc6c41746c65fef1b8b23bc51d0535aa"
 dependencies = [
  "aequitas",
  "electra-ac",
  "electra-board",
  "electra-network",
  "proteus-mat",
+]
+
+[[package]]
+name = "electra-circuit"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c8ffa08bb3296baebc546b9ecec9708ab942a3dc892fb665e7d4645734fd663"
+dependencies = [
+ "aequitas",
+ "athena-core",
+ "electra-ac",
+ "electra-network",
+ "eunomia 0.14.7",
+ "horae-time",
+ "tyche-core",
 ]
 
 [[package]]
@@ -2843,12 +2858,13 @@ dependencies = [
 
 [[package]]
 name = "kwavers-driver"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aequitas",
  "electra-ac",
  "electra-board",
  "electra-board-field",
+ "electra-circuit",
  "electra-network",
  "electra-schematic",
  "eunomia 0.14.7",
@@ -3267,9 +3283,10 @@ dependencies = [
 
 [[package]]
 name = "kwavers-transducer"
-version = "9.0.0"
+version = "9.1.0"
 dependencies = [
  "aequitas",
+ "electra-ac",
  "eunomia 0.14.7",
  "kwavers-core",
  "kwavers-field",

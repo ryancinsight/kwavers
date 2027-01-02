@@ -2,14 +2,32 @@
 //! duty headroom and matching-tank parameters across an operating-frequency range and pick the
 //! lowest-loss point.
 
-use aequitas::systems::si::quantities::TemperatureDifference;
+use aequitas::systems::si::quantities::{Frequency, TemperatureDifference};
 use aequitas::systems::si::units::Kelvin;
+use electra_circuit::ultrasound::{PulserDissipation, UltrasoundError};
 
 use super::pulser::{pulser_dissipation, OutputStage, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
 use super::scheme::SwitchingScheme;
 use super::DEFAULT_THETA_JC_K_PER_W;
+
+impl PulserOp {
+    /// Sweep borrowed carrier frequencies without allocating a report or
+    /// copying the input samples. Invalid points retain their typed error.
+    pub fn electrical_sweep(
+        self,
+        frequencies: &[Frequency],
+    ) -> impl ExactSizeIterator<Item = Result<PulserDissipation, UltrasoundError>> + '_ {
+        frequencies.iter().map(move |frequency| {
+            Self {
+                drive_hz: frequency.into_base(),
+                ..self
+            }
+            .electrical_dissipation()
+        })
+    }
+}
 
 /// A single frequency point in the driver-loss sweep.
 #[derive(Debug, Clone, Copy)]
@@ -24,6 +42,8 @@ pub struct FreqSweepPoint {
     pub recovery_loss_w: f64,
     /// Total per-device loss: dynamic + gate + recovery (W).
     pub total_device_w: f64,
+    /// Whether the operating point settles within its shortest applicable dwell.
+    pub edges_settle: bool,
     /// Power conversion efficiency (0–1).
     pub efficiency: f64,
     /// Maximum safe duty cycle (0–1) at this frequency given thermal limits.
@@ -92,6 +112,7 @@ pub fn sweep_driver_loss(
                 gate_loss_w: d.gate,
                 recovery_loss_w: d.recovery,
                 total_device_w: d.device_total,
+                edges_settle: d.edges_settle(),
                 efficiency: eta,
                 max_safe_duty: max_d,
                 tuning_l_uh: l_uh,
@@ -101,10 +122,18 @@ pub fn sweep_driver_loss(
         .collect()
 }
 
-/// Find the frequency that minimises total device loss (within the swept range).
+/// Find the lowest device loss among finite, settled points with nonzero allowable duty.
 #[must_use]
 pub fn find_best_freq(sweep: &[FreqSweepPoint]) -> Option<&FreqSweepPoint> {
     sweep
         .iter()
+        .filter(|p| {
+            p.edges_settle
+                && p.max_safe_duty > 0.0
+                && p.freq_hz.is_finite()
+                && p.freq_hz > 0.0
+                && p.total_device_w.is_finite()
+                && p.total_device_w >= 0.0
+        })
         .min_by(|a, b| a.total_device_w.total_cmp(&b.total_device_w))
 }

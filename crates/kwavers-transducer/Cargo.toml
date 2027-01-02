@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-transducer"
-version = "9.0.0"
+version = "9.1.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -10,6 +10,7 @@ repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
 aequitas = { workspace = true }
+electra-ac = "0.17.0"
 kwavers-core = { path = "../kwavers-core", version = "7.0.0" }
 kwavers-math = { path = "../kwavers-math", version = "7.0.0" }
 eunomia = { workspace = true }
@@ -28,7 +29,7 @@ log = "0.4"
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
