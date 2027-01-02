@@ -33,6 +33,7 @@
 #![allow(unsafe_code)]
 
 pub mod batch;
+mod block;
 pub mod field_arena;
 pub mod layout;
 pub mod numa;

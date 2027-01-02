@@ -2,20 +2,11 @@
 //
 // Provides [`FieldArena`]: a fixed-capacity slab allocator that carves
 // mutable `[f64]` slices out of a single contiguous 64-byte-aligned block.
-// Slot reuse is tracked with a bitmap; individual deallocation is O(1).
-//
-// # References
-// - Hanson D.R. (1990). Software: Practice and Experience, 20(1), 5–12.
-// - Berger E.D. et al. (2002). ACM SIGPLAN Notices, 37(1), 114–124.
+// Direct slots advance monotonically. Only thread-local guards recycle slots.
 
-use mnemosyne_arena::{allocate_large_or_huge, deallocate_large_or_huge};
-use mnemosyne_backend::MemoryBackendWrapper;
-use mnemosyne_core::constants::SEGMENT_ALIGN;
-use mnemosyne_core::types::Segment;
-use std::cell::RefCell;
-use std::ptr::NonNull;
-
-use crate::error::{KwaversError, KwaversResult};
+use super::{block::Block, CACHE_LINE_SIZE};
+use crate::error::{KwaversError, KwaversResult, SystemError, ValidationError};
+use std::mem::size_of;
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -41,7 +32,7 @@ impl ArenaConfig {
     pub fn for_3d_fields(nx: usize, ny: usize, nz: usize, max_concurrent: usize) -> Self {
         Self {
             max_fields: max_concurrent,
-            field_size: nx * ny * nz,
+            field_size: nx.saturating_mul(ny).saturating_mul(nz),
             element_size: std::mem::size_of::<f64>(),
             thread_local: true,
         }
@@ -52,16 +43,18 @@ impl ArenaConfig {
     pub fn for_2d_fields(nx: usize, ny: usize, max_concurrent: usize) -> Self {
         Self {
             max_fields: max_concurrent,
-            field_size: nx * ny,
+            field_size: nx.saturating_mul(ny),
             element_size: std::mem::size_of::<f64>(),
             thread_local: true,
         }
     }
 
-    /// Total memory requirement in bytes.
+    /// Total memory requirement in bytes, saturating on overflow.
     #[must_use]
     pub fn total_memory_bytes(&self) -> usize {
-        self.max_fields * self.field_size * self.element_size
+        self.max_fields
+            .saturating_mul(self.field_size)
+            .saturating_mul(self.element_size)
     }
 }
 
@@ -80,160 +73,97 @@ pub struct ArenaStats {
     pub total_memory_bytes: usize,
 }
 
-// ─── Internal state ───────────────────────────────────────────────────────────
-
-#[derive(Debug)]
-pub(super) struct AllocationState {
-    /// Bitmap: `true` = slot is live.
-    pub allocated: Vec<bool>,
-    pub allocated_count: usize,
+pub(super) fn exhausted() -> KwaversError {
+    KwaversError::System(SystemError::ResourceUnavailable {
+        resource: "arena field slot".to_owned(),
+    })
 }
 
-// ─── FieldArena ───────────────────────────────────────────────────────────────
-
-/// Slab allocator for simulation field arrays.
-///
-/// Allocates one contiguous block on construction and sub-divides it into
-/// `max_fields` equal-sized `[f64]` slices.  Allocation is O(max_fields)
-/// (bitmap scan, typically ≤8 slots) and deallocation is O(1).
-///
-/// # Algorithm
-///
-/// **Theorem** (Slab Safety): All returned slices are non-overlapping and
-/// within the single allocation block.
-///
-/// **Proof**:
-/// - Slot `i` occupies bytes `[i·field_bytes, (i+1)·field_bytes)`.
-/// - The bitmap prevents a slot from being returned twice.
-/// - Therefore ∀i ≠ j: regions are disjoint. ∎
-///
-/// # Reference
-///
-/// - Berger E.D. et al. (2002). *ACM SIGPLAN Notices*, 37(1), 114–124.
+/// Contiguous fields. Selecting a slot takes O(1), clearing it takes O(field_size).
+/// Slots remain reserved until drop. For individual reuse use
+/// [`super::ThreadLocalArena`].
 #[derive(Debug)]
 pub struct FieldArena {
-    /// Pre-allocated, 64-byte-aligned memory block.
-    pub(super) memory: NonNull<u8>,
-    /// Configuration snapshot.
+    memory: Block,
     pub(super) config: ArenaConfig,
-    /// Slot-use bitmap.
-    pub(super) allocation_state: RefCell<AllocationState>,
-    /// Segment pointer for mnemosyne deallocation.
-    segment_ptr: *mut Segment,
+    next: usize,
 }
 
 impl FieldArena {
-    /// Create a new field arena.
-    /// # Errors
-    /// - Returns [`KwaversError::Validation`] if the precondition for a Validation-class constraint is violated.
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// Reserve uninitialized storage. Clear each slot before lending it so
+    /// unused capacity does not require a write pass.
     ///
+    /// # Errors
+    /// Rejects invalid dimensions, non-f64 elements and allocation failure.
     pub fn new(config: ArenaConfig) -> KwaversResult<Self> {
-        let total_size = config.total_memory_bytes();
-
-        if total_size == 0 {
-            return Err(KwaversError::Validation(
-                crate::error::ValidationError::InvalidValue {
-                    parameter: "arena_config".to_owned(),
-                    value: 0.0,
-                    reason: "Arena configuration results in zero memory allocation".to_owned(),
-                },
-            ));
+        let bytes = config.total_memory_bytes();
+        if config.element_size != size_of::<f64>() || bytes == 0 || bytes > isize::MAX as usize {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "arena_config".to_owned(),
+                value: bytes as f64,
+                reason: "Expected a nonempty representable slab of f64 fields".to_owned(),
+            }));
         }
-
-        // 64-byte alignment for cache-line efficiency and SIMD readiness.
-        // SAFETY: `total_size` is non-zero (checked above) and validated by
-        // mnemosyne's `is_valid_alloc_request`; a null user pointer is mapped
-        // to the descriptive allocation error below. mnemosyne allocates at
-        // least `SEGMENT_ALIGN` alignment (>= 64 bytes).
-        let user_ptr = unsafe {
-            allocate_large_or_huge::<MemoryBackendWrapper>(total_size, SEGMENT_ALIGN, false)
-        };
-        let memory = NonNull::new(user_ptr).ok_or_else(|| {
-            KwaversError::System(crate::error::SystemError::MemoryAllocation {
-                requested_bytes: total_size,
-                reason: "Failed to allocate memory for arena".to_owned(),
-            })
-        })?;
-
-        // SAFETY: Valid pointer to allocated memory.
-        // Segment pointer is stored in metadata slot by allocate_large_or_huge.
-        let segment_ptr = unsafe { *((memory.as_ptr() as *mut *mut Segment).sub(1)) };
-
-        let allocation_state = RefCell::new(AllocationState {
-            allocated: vec![false; config.max_fields],
-            allocated_count: 0,
-        });
-
+        let memory = Block::new(bytes, CACHE_LINE_SIZE)?;
         Ok(Self {
             memory,
             config,
-            allocation_state,
-            segment_ptr,
+            next: 0,
         })
     }
 
-    /// Allocate one field slot and return a mutable slice into arena memory.
-    ///
-    /// Fails with `KwaversError::System` when all slots are occupied.
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
-    pub fn allocate_field(&mut self) -> KwaversResult<&mut [f64]> {
-        let mut state = self.allocation_state.borrow_mut();
-
-        let slot = state
-            .allocated
-            .iter()
-            .position(|&in_use| !in_use)
-            .ok_or_else(|| {
-                KwaversError::System(crate::error::SystemError::ResourceUnavailable {
-                    resource: "arena field slot".to_owned(),
-                })
-            })?;
-
-        state.allocated[slot] = true;
-        state.allocated_count += 1;
-
-        // SAFETY: `slot < max_fields` and `offset + field_bytes ≤ layout.size()`.
-        // The 64-byte arena alignment satisfies the 8-byte alignment of f64.
-        let offset = slot * self.config.field_size * self.config.element_size;
-        let field_ptr = unsafe { self.memory.as_ptr().add(offset) as *mut f64 };
-        let field_slice =
-            unsafe { std::slice::from_raw_parts_mut(field_ptr, self.config.field_size) };
-
-        Ok(field_slice)
+    // Return a pointer to one slot without borrowing any other slot.
+    pub(super) fn slot(&self, index: usize) -> *mut [f64] {
+        debug_assert!(index < self.config.max_fields);
+        let len = self.config.field_size;
+        let base = self.memory.ptr().cast::<f64>().as_ptr();
+        std::ptr::slice_from_raw_parts_mut(base.wrapping_add(index * len), len)
     }
 
-    /// Return a field slot to the arena.
+    /// Initialize exactly one reserved slot before forming any reference.
     ///
-    /// In this slab implementation, individual slots are freed at arena drop.
-    /// This method exists for API symmetry only.
+    /// # Safety
+    /// The caller must own the exclusive reservation for this in-range index.
+    pub(super) unsafe fn initialize_slot(&self, index: usize) -> *mut [f64] {
+        let slot = self.slot(index);
+        // SAFETY: the reserved slot has field_size aligned f64 elements.
+        // Raw writes do not read recycled bytes. All-zero bits encode +0.0.
+        unsafe { slot.cast::<f64>().write_bytes(0, self.config.field_size) };
+        slot
+    }
+
+    /// Reserve the next initialized field.
+    ///
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// Returns an error when every slot is occupied.
+    pub fn allocate_field(&mut self) -> KwaversResult<&mut [f64]> {
+        if self.next == self.config.max_fields {
+            return Err(exhausted());
+        }
+        // SAFETY: the cursor names the next unused slot, checked above.
+        let slot = unsafe { self.initialize_slot(self.next) };
+        self.next += 1;
+        // SAFETY: the checked slab contains this initialized slot. The
+        // exclusive borrow and monotonic cursor prevent overlapping loans.
+        Ok(unsafe { &mut *slot })
+    }
+
+    /// Compatibility no-op. Direct slots remain reserved until drop.
     ///
+    /// # Errors
+    /// Always succeeds. Use a thread-local guard for early release.
     pub fn deallocate_field(&self, _field: &mut [f64]) -> KwaversResult<()> {
         Ok(())
     }
 
     /// Snapshot of current allocation statistics.
+    #[must_use]
     pub fn stats(&self) -> ArenaStats {
-        let state = self.allocation_state.borrow();
         ArenaStats {
             total_fields: self.config.max_fields,
-            allocated_fields: state.allocated_count,
+            allocated_fields: self.next,
             field_size_elements: self.config.field_size,
-            total_memory_bytes: self.config.total_memory_bytes(),
+            total_memory_bytes: self.memory.len(),
         }
-    }
-}
-
-impl Drop for FieldArena {
-    fn drop(&mut self) {
-        // SAFETY: segment_ptr was written by allocate_large_or_huge and is valid.
-        // Recovered via the standard metadata-slot pattern.
-        let _released = unsafe {
-            deallocate_large_or_huge::<MemoryBackendWrapper>(self.memory.as_ptr(), self.segment_ptr)
-        };
     }
 }
