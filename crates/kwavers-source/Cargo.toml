@@ -14,6 +14,7 @@ leto = { workspace = true }
 kwavers-core = { path = "../kwavers-core", version = "6.0.0" }
 kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
 kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
+gaia-cartesian = { workspace = true }
 kwavers-signal = { path = "../kwavers-signal", version = "6.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 moirai-parallel = { workspace = true }

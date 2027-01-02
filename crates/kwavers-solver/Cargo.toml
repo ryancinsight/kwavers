@@ -31,7 +31,6 @@ serde_json = { workspace = true }
 log = "0.4"
 leto = { workspace = true }
 leto-ops = { workspace = true }
-leto-special = { workspace = true, optional = true }
 moirai-parallel = { workspace = true }
 hermes-simd = { workspace = true }
 
@@ -46,8 +45,6 @@ complex-bessel = "0.6.0"
 libm = "0.2.16"
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
-athena-core-complex = { workspace = true }
-athena-leto-complex = { workspace = true }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 
@@ -68,7 +65,6 @@ thiserror = { workspace = true }
 test-util = []
 gpu = []
 pinn = [
-    "dep:leto-special",
     "dep:coeus-core",
     "dep:coeus-tensor",
     "dep:coeus-autograd",

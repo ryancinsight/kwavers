@@ -12,9 +12,9 @@ repository = "https://github.com/ryancinsight/kwavers"
 kwavers-core = { path = "../kwavers-core", version = "6.0.0" }
 moirai-parallel = { workspace = true }
 hermes-simd = { workspace = true }
+aequitas = { workspace = true }
 leto = { workspace = true, features = ["std"] }
 leto-ops = { workspace = true }
-leto-special = { workspace = true }
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
 eunomia = { workspace = true }

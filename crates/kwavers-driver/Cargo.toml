@@ -21,7 +21,6 @@ electra-schematic = "0.9.24"
 electra-ac = "0.14.0"
 electra-network = "0.12.2"
 aequitas = { workspace = true }
-aequitas_014 = { package = "aequitas", version = "0.14.4", default-features = false }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 thiserror = "1"
