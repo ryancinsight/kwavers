@@ -82,3 +82,39 @@ fn test_buffer_size_classification() {
     assert_eq!(BufferSize::classify(10000), BufferSize::Large);
     assert_eq!(BufferSize::classify(100000), BufferSize::Custom(100000));
 }
+
+#[test]
+fn test_batch_field_handle_velocity_mut_disjoint() {
+    let mut handle = BatchFieldHandle::for_wave_simulation(4, 4, 4).unwrap();
+    {
+        let (vx, vy, vz) = handle.velocity_mut();
+        assert_eq!(vx.len(), 64);
+        assert_eq!(vy.len(), 64);
+        assert_eq!(vz.len(), 64);
+        vx[0] = 1.0;
+        vy[0] = 2.0;
+        vz[0] = 3.0;
+    }
+    assert_eq!(handle.pressure()[0], 0.0);
+    let (vx, vy, vz) = handle.velocity();
+    assert_eq!((vx[0], vy[0], vz[0]), (1.0, 2.0, 3.0));
+}
+
+#[test]
+#[should_panic(expected = "velocity_mut requires at least 4 fields")]
+fn test_velocity_mut_panics_when_primary_has_fewer_than_four_fields() {
+    let mut handle = BatchFieldHandle::for_wave_simulation(4, 4, 4).unwrap();
+    std::mem::swap(&mut handle.primary, &mut handle.temp);
+    let _ = handle.velocity_mut();
+}
+
+#[test]
+fn test_velocity_mut_tracks_replaced_primary_buffer_size() {
+    let mut handle = BatchFieldHandle::for_wave_simulation(8, 8, 8).unwrap();
+    let smaller = SoAFieldBuffer::new(BatchFieldConfig::for_3d_fields(2, 2, 2, 4)).unwrap();
+    handle.primary = smaller;
+    let (vx, vy, vz) = handle.velocity_mut();
+    assert_eq!(vx.len(), 8);
+    assert_eq!(vy.len(), 8);
+    assert_eq!(vz.len(), 8);
+}
