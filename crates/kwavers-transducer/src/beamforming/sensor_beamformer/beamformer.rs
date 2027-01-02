@@ -6,9 +6,9 @@ use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, Radian};
 use eunomia::Complex;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::ApodizationType;
 use kwavers_receiver::array::SensorArray;
 use kwavers_receiver::grid_sampling::GridSensorSet;
-use kwavers_signal::window as signal_window;
 use leto::Array2;
 
 /// Sensor-specific beamforming interface tied to hardware array geometry.
@@ -18,6 +18,17 @@ pub struct SensorBeamformer {
     sensor_positions: Vec<[Length<f64>; 3]>,
     /// Sampling frequency (Hz).
     sampling_frequency: Frequency<f64>,
+}
+
+impl From<BeamformerWindowType> for ApodizationType {
+    fn from(window: BeamformerWindowType) -> Self {
+        match window {
+            BeamformerWindowType::Rectangular => Self::Uniform,
+            BeamformerWindowType::Hanning => Self::Hanning,
+            BeamformerWindowType::Hamming => Self::Hamming,
+            BeamformerWindowType::Blackman => Self::Blackman,
+        }
+    }
 }
 
 impl SensorBeamformer {
@@ -157,25 +168,29 @@ impl SensorBeamformer {
         delays: &Array2<f64>,
         window_type: BeamformerWindowType,
     ) -> KwaversResult<Array2<f64>> {
-        let n_sensors = delays.shape()[0];
-
-        let signal_window_type = match window_type {
-            BeamformerWindowType::Hanning => signal_window::SignalWindowType::Hann,
-            BeamformerWindowType::Hamming => signal_window::SignalWindowType::Hamming,
-            BeamformerWindowType::Blackman => signal_window::SignalWindowType::Blackman,
-            BeamformerWindowType::Rectangular => signal_window::SignalWindowType::Rectangular,
-        };
-
-        let window_coeffs = signal_window::get_win(signal_window_type, n_sensors, true);
-
+        let [sensors, points] = delays.shape();
         let mut windowed_delays = delays.clone();
-        let [_n_sensors, n_pts] = windowed_delays.shape();
-        for pt in 0..n_pts {
-            for (sensor_idx, window_coeff) in window_coeffs.iter().enumerate() {
-                windowed_delays[[sensor_idx, pt]] *= window_coeff;
+        if points == 0 || sensors <= 1 || window_type == BeamformerWindowType::Rectangular {
+            return Ok(windowed_delays);
+        }
+        let weight = ApodizationType::from(window_type).evaluator(sensors);
+        // A contiguous row is a vectorizable multiply with one scalar gain.
+        // No coefficient buffer or column-wise walk across cache lines.
+        if let Some(data) = windowed_delays.as_slice_mut() {
+            for (sensor, row) in data.chunks_exact_mut(points).enumerate() {
+                let gain = weight(sensor);
+                for sample in row {
+                    *sample *= gain;
+                }
+            }
+        } else {
+            for sensor in 0..sensors {
+                let gain = weight(sensor);
+                for point in 0..points {
+                    windowed_delays[[sensor, point]] *= gain;
+                }
             }
         }
-
         Ok(windowed_delays)
     }
 

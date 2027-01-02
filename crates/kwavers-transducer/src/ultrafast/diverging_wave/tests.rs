@@ -331,3 +331,13 @@ fn test_max_prf_rejects_invalid_depth() {
         Err(KwaversError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn hann_apodization_half_radius() {
+    let dw = uniform_array(3, 3.0e-4);
+    // (20 + 10) mm / (2 * 1.5) gives a 10 mm receive radius.
+    let w = dw
+        .hann_apodization(meters(0.005), meters(0.020), 1)
+        .unwrap();
+    assert!((w.into_base() - 0.5).abs() < 1e-14);
+}

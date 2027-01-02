@@ -11,10 +11,10 @@
 //! axis-aligned pistons and is invariant under normal reversal.
 
 use kwavers_grid::Grid;
+use kwavers_math::{apodization::gaussian_weight, ApodizationType};
 use kwavers_signal::Signal;
 use kwavers_source::{Source, SourceField};
 use leto::Array3;
-use std::f64::consts::PI;
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -51,7 +51,7 @@ pub enum PistonApodization {
     /// Uniform illumination across the piston
     #[default]
     Uniform,
-    /// Gaussian apodization
+    /// Gaussian apodization with physical standard deviation in meters.
     Gaussian { sigma: f64 },
     /// Raised-cosine taper from unity at the centre to zero at the rim.
     Cosine,
@@ -160,10 +160,10 @@ impl PistonSource {
 
         match self.config.apodization {
             PistonApodization::Uniform => 1.0,
-            PistonApodization::Gaussian { sigma } => {
-                (-radial_distance.powi(2) / (2.0 * sigma.powi(2))).exp()
+            PistonApodization::Gaussian { sigma } => gaussian_weight(radial_distance, sigma),
+            PistonApodization::Cosine => {
+                ApodizationType::Hanning.radial_weight(radial_distance / self.radius)
             }
-            PistonApodization::Cosine => 0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos()),
             PistonApodization::Custom { function } => function(
                 x,
                 y,
@@ -457,5 +457,21 @@ mod tests {
         PistonBuilder::new()
             .normal((0.0, 0.0, 0.0))
             .build(Arc::new(NullSignal));
+    }
+
+    #[test]
+    fn gaussian_piston_sigma_is_in_meters() {
+        let grid = Grid::new(6, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        for diameter in [4e-3, 8e-3] {
+            let mask = PistonBuilder::new()
+                .diameter(diameter)
+                .apodization(PistonApodization::Gaussian { sigma: 1e-3 })
+                .build(Arc::new(NullSignal))
+                .create_mask(&grid);
+            assert_eq!(mask[[0, 0, 0]], 1.);
+            assert!((mask[[1, 0, 0]] - 0.6065306597126334).abs() < 1e-14);
+            assert!((mask[[2, 0, 0]] - 0.1353352832366127).abs() < 1e-14);
+            assert_eq!(mask[[5, 0, 0]], 0.);
+        }
     }
 }
