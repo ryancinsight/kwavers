@@ -6,6 +6,10 @@ on:
       - 'crates/kwavers-solver/src/forward/bem/**'
       - 'crates/kwavers-solver/tests/planar_*.rs'
       - 'crates/kwavers-solver/tests/bem_operator.rs'
+      - 'crates/kwavers-solver/tests/allocation_contracts.rs'
+      - 'crates/kwavers-solver/tests/allocation/mod.rs'
+      - 'crates/kwavers-solver/tests/allocation/planar.rs'
+      - 'crates/kwavers-solver/tests/allocation/field_storage.rs'
       - 'scripts/*planar*.py'
       - 'scripts/*sommerfeld*.py'
       - '.github/workflows/planar-bem.yml'
@@ -48,7 +52,7 @@ jobs:
         run: |
           cargo test --locked --release -p kwavers-solver --test planar_spectral --test bem_operator -- --include-ignored --nocapture --test-threads=1
           cargo test --locked --release -p kwavers-solver --test planar_wideband -- --include-ignored --skip scale --nocapture --test-threads=1
-          cargo test --locked --release -p kwavers-solver --test allocation_contracts planar_matvec -- --nocapture
+          cargo test --locked --release -p kwavers-solver --test allocation_contracts -- planar_matvec field_owns_one_result_buffer --nocapture
           git diff --exit-code -- Cargo.lock
       - name: Stage the tested binary and scale driver
         run: |

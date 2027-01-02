@@ -1706,17 +1706,12 @@ do not assert an unconfirmed physics error.
   manifest-level solver Rayon remains until the remaining solver holdout
   kernels migrate.
 - **kwavers-solver BEM scattered-field direct Rayon edge - RESOLVED [patch].**
-  `BemSolver::compute_scattered_field` now uses `moirai-parallel` ordered
-  map-collect instead of direct Rayon `par_iter`, preserving the BEM
-  representation formula and output order. Evidence tier: static source audit
-  plus compile-time and focused empirical validation; `rustup run nightly
-  cargo check -p kwavers-solver` passes, `rustup run nightly cargo clippy -p
-  kwavers-solver --lib -- -D warnings` passes, focused BEM nextest passes
-  65/65 with 878 skipped, rustfmt `--check` passes, and scoped `rg` finds no
-  direct Rayon hits in
-  `crates/kwavers-solver/src/forward/bem/solver/solution.rs`. Residual:
-  manifest-level solver Rayon remains until the remaining solver holdout
-  kernels migrate.
+  Ordered Moirai collection preserves BEM representation and point order. The
+  original nightly solver check, strict library Clippy, formatting and 65 focused
+  tests passed (878 skipped). A source scan found no direct Rayon in
+  `crates/kwavers-solver/src/forward/bem/solver/solution.rs`. Other kernels
+  still require manifest-level Rayon. Solver 8.0.1 transfers this buffer to
+  Leto (#2356). See the solver checklist for the measurement and #2359.
 - **kwavers-solver legacy seismic RTM direct Rayon edge - RESOLVED [patch].**
   `inverse::seismic::rtm` zero-lag and normalized imaging-condition passes now
   use `moirai-parallel` dense traversal instead of ndarray/Rayon

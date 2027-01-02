@@ -148,6 +148,8 @@ impl BemSolver {
                     .sum()
             });
 
-        Ok(Array1::from_shape_fn([results.len()], |[i]| results[i]))
+        // Indexed collection preserves point order. A rank-one layout of
+        // exactly this length can take ownership without moving any samples.
+        Array1::from_vec(results.len(), results).map_err(Into::into)
     }
 }
