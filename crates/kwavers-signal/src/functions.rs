@@ -86,11 +86,10 @@ pub(super) fn k_wave_tukey_window(n: usize, alpha: f64) -> Vec<f64> {
     let mut window = vec![1.0; n];
     let taper_len = (((n - 1) as f64 * alpha / 2.0) + 1e-8).floor() as usize + 1;
     let taper_len = taper_len.min(n);
-    let alpha_n = alpha * n as f64;
-
+    // k-Wave uses n in the taper phase but n-1 for the support
+    // count. Mirror its left samples, including the last endpoint.
     for i in 0..taper_len {
-        let idx = i as f64;
-        let value = 0.5 * (1.0 + (TWO_PI / alpha_n * (idx - alpha_n / 2.0)).cos());
+        let value = kwavers_math::tukey(i as f64 / n as f64, alpha);
         window[i] = value;
         window[n - 1 - i] = value;
     }
@@ -106,14 +105,16 @@ pub(super) fn k_wave_gaussian_burst_window(n: usize) -> Vec<f64> {
     }
 
     let step = 6.0 / (n - 1) as f64;
-    let taper = k_wave_tukey_window(n, 0.05);
-
-    (0..n)
-        .map(|i| {
-            let x = (i as f64).mul_add(step, -3.0);
-            (-0.5 * x * x).exp() * taper[i]
-        })
-        .collect()
+    let mut envelope = k_wave_tukey_window(n, 0.05);
+    // The burst spans ±3 standard deviations and includes a Tukey
+    // taper. It is distinct from the fixed 0.4 signal window.
+    // Both factors are symmetric. Reuse the tapered left half in place.
+    for i in 0..n.div_ceil(2) {
+        let x = (i as f64).mul_add(step, -3.0);
+        envelope[i] *= kwavers_math::apodization::gaussian_weight(x, 1.0);
+        envelope[n - 1 - i] = envelope[i];
+    }
+    envelope
 }
 
 /// Complete specification for a tone-burst signal aligned to k-Wave conventions.
@@ -382,4 +383,25 @@ pub fn add_noise(signal: &[f64], snr_db: f64, seed: Option<u64>) -> KwaversResul
         .iter()
         .map(|&x| x + normal.sample(&mut rng))
         .collect())
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::k_wave_gaussian_burst_window;
+
+    #[test]
+    fn burst_retains_six_sigma_span_and_discrete_taper() {
+        let w = k_wave_gaussian_burst_window(81);
+        // exp(-x²/2) times sin²(pi*i/(0.05*81)) on the left taper.
+        for (i, expected) in [
+            (0, 0.),
+            (1, 0.006801980286144534),
+            (2, 0.017220993373305928),
+            (20, 0.32465246735834974),
+            (40, 1.),
+        ] {
+            assert!((w[i] - expected).abs() < 1e-14);
+            assert!((w[80 - i] - expected).abs() < 1e-14);
+        }
+    }
 }

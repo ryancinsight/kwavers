@@ -76,17 +76,18 @@ impl KWaveArray {
     /// Reference: Harris, F.J. (1978). Proc. IEEE 66(1):51–83.
     #[must_use]
     pub fn get_apodization(&self, window: KwaveApodizationWindow) -> Vec<f64> {
-        let n = self.elements.len();
-        if n == 0 {
-            return Vec::new();
-        }
-        let apodization = match window {
+        ApodizationType::from(window).weight_vector(self.elements.len())
+    }
+}
+
+impl From<KwaveApodizationWindow> for ApodizationType {
+    fn from(window: KwaveApodizationWindow) -> Self {
+        match window {
             KwaveApodizationWindow::Rectangular => ApodizationType::Uniform,
             KwaveApodizationWindow::Hann => ApodizationType::Hanning,
             KwaveApodizationWindow::Hamming => ApodizationType::Hamming,
             KwaveApodizationWindow::Blackman => ApodizationType::Blackman,
             KwaveApodizationWindow::Tukey(r) => ApodizationType::Tukey { r },
-        };
-        (0..n).map(|i| apodization.weights(i, n)).collect()
+        }
     }
 }

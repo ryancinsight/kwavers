@@ -177,7 +177,7 @@ impl DivergingWave {
             Ok(Dimensionless::from_base(0.0))
         } else {
             Ok(Dimensionless::from_base(
-                0.5 * (1.0 + (std::f64::consts::PI * dist / d_half).cos()),
+                kwavers_math::ApodizationType::Hanning.radial_weight(dist / d_half),
             ))
         }
     }
