@@ -3,6 +3,7 @@ members = ["crates/kwavers", "xtask", "crates/kwavers-python", "crates/kwavers-c
 resolver = "2"
 
 [workspace.dependencies]
+kwavers-core = { path = "crates/kwavers-core", version = "6.2.0" }
 aequitas = { version = "0.5.0", default-features = false, features = ["std", "serde"] }
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
 aequitas_python = { package = "aequitas-python", version = "0.1.0" }

@@ -3009,7 +3009,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-math"
-version = "6.1.0"
+version = "6.2.0"
 dependencies = [
  "apollo-fft 0.32.0",
  "apollo-sht",

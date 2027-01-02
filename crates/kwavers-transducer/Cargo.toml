@@ -13,7 +13,7 @@ aequitas = { workspace = true }
 aequitas_014 = { package = "aequitas", version = "0.14.6", default-features = false }
 electra-ac = "0.17.0"
 kwavers-core = { path = "../kwavers-core", version = "6.1.0" }
-kwavers-math = { path = "../kwavers-math", version = "6.1.0" }
+kwavers-math = { path = "../kwavers-math", version = "6.2.0" }
 eunomia = { workspace = true }
 kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
@@ -30,7 +30,7 @@ log = "0.4"
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

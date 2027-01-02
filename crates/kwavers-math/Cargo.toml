@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-math"
-version = "6.1.0"
+version = "6.2.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -26,7 +26,7 @@ apollo-sht = { workspace = true }
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
