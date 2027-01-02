@@ -5,9 +5,6 @@ use super::mie_scattering::mie_backscatter_form_function;
 use crate::inverse::pinn::be;
 use crate::inverse::pinn::ml::physics::PinnDomainPhysicsParameters;
 use coeus_autograd::Var;
-use kwavers_core::constants::acoustic_parameters::AIR_POLYTROPIC_INDEX;
-use kwavers_core::constants::cavitation::{SURFACE_TENSION_WATER, VAPOR_PRESSURE_WATER};
-use kwavers_core::constants::fundamental::{ATMOSPHERIC_PRESSURE, DENSITY_WATER_NOMINAL};
 use kwavers_core::error::KwaversResult;
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> CavitationCoupledDomain<B>
@@ -15,27 +12,42 @@ where
     B::DeviceBuffer<f32>:
         coeus_core::CpuAddressableStorage<f32> + coeus_core::CpuAddressableStorageMut<f32>,
 {
-    /// Compute the Keller–Miksis cavitation residual.
+    /// Compute the bubble-wall acceleration residual at the equilibrium radius.
     ///
-    /// ## Theorem (Keller–Miksis equation)
-    /// For a spherical bubble driven by an acoustic pressure field `P_ac(t)`, the
-    /// radial acceleration of the bubble wall satisfies (Keller & Miksis 1980,
-    /// J. Acoust. Soc. Am. 68(2), eq. 1–4):
+    /// ## Theorem (Rayleigh–Plesset limit of Keller–Miksis)
+    /// For a spherical bubble driven by the acoustic pressure perturbation
+    /// `P_ac(t)` in a liquid at ambient pressure `P_0`, the incompressible
+    /// (Ṙ/c → 0) limit of the Keller–Miksis equation (Keller & Miksis 1980) is
     ///
     /// ```text
-    /// R̈ = [P_gas + P_vapor − P_0 − P_ac − (2σ/R) − (4μ Ṙ/R²)]
-    ///        / (ρ_l R)  −  (3/2) Ṙ²/R
+    /// ρ_l (R R̈ + 3/2 Ṙ²) = P_gas + P_v − 2σ/R − 4μṘ/R − (P_0 + P_ac)
+    /// P_gas = P_g0 (R_0/R)^{3γ},   P_g0 = P_0 − P_v + 2σ/R_0
     /// ```
     ///
-    /// where `P_gas = P_g0 (R_0/R)^{3γ}` (polytropic gas law, γ = 1.4 adiabatic).
+    /// `P_g0` is the Young–Laplace equilibrium gas pressure, the same reference
+    /// the canonical `KellerMiksisModel` uses, so the bubble is at rest when
+    /// `P_ac = 0`.
     ///
-    /// For PINN training the radial velocity `Ṙ` is taken as zero (coupling-
-    /// residual steady-state assumption); the full time-dependent derivative can be
-    /// recovered from neural-network output once trained.
+    /// For PINN training the bubble is evaluated at `R = R_0`, `Ṙ = 0`
+    /// (coupling-residual steady-state assumption). The gas, vapour, surface
+    /// tension and ambient terms then cancel exactly and the residual is
+    ///
+    /// ```text
+    /// r = coupling_strength · R̈ = −coupling_strength · P_ac / (ρ_l R_0)
+    /// ```
+    ///
+    /// The `acoustic_pressure` input is the acoustic perturbation (Pa), the
+    /// same quantity `detect_nucleation_sites` compares with the Blake
+    /// amplitude. The `ambient_pressure` domain parameter overrides the bubble
+    /// parameters' `P_0`.
+    ///
+    /// This residual previously added `P_ac − P_0` and then `P_0` back, so the
+    /// ambient pressure cancelled out of the liquid side, and it took the gas
+    /// pressure as `initial_gas_pressure` without the Laplace term. A bubble at
+    /// rest in a silent field then had a nonzero acceleration.
     ///
     /// ## References
     /// - Keller, J. B. & Miksis, M. (1980). *J. Acoust. Soc. Am.* 68, 628–633.
-    /// - Prosperetti, A. & Lezzi, A. (1986). *J. Fluid Mech.* 168, 457–478.
     /// - Brennen, C. E. (1995). *Cavitation and Bubble Dynamics*. Oxford, §2.4.
     pub(super) fn cavitation_residual(
         &self,
@@ -43,59 +55,39 @@ where
         _bubble_positions: &Var<f32, B>,
         physics_params: &PinnDomainPhysicsParameters,
     ) -> KwaversResult<Var<f32, B>> {
+        let bubble = &self.config.bubble_params;
         let ambient_pressure = physics_params
             .domain_params
             .get("ambient_pressure")
             .copied()
-            .unwrap_or(ATMOSPHERIC_PRESSURE) as f32;
+            .unwrap_or(bubble.p0);
 
-        let viscosity = physics_params
-            .domain_params
-            .get("liquid_viscosity")
-            .copied()
-            .unwrap_or(0.001) as f32;
+        let r0 = bubble.r0;
+        let radius = r0; // evaluated at the equilibrium radius
+        let rho_l = bubble.rho_liquid;
+        let p_vapor = bubble.pv;
+        let p_laplace = 2.0 * bubble.sigma / radius;
 
-        // pressure_forcing = acoustic_pressure - ambient_pressure
-        let pressure_forcing = be(coeus_autograd::scalar_add(
-            acoustic_pressure,
-            -ambient_pressure,
-        ))?;
+        // Young–Laplace equilibrium gas pressure, compressed polytropically.
+        let p_g0 = ambient_pressure - p_vapor + 2.0 * bubble.sigma / r0;
+        let p_gas = p_g0 * (r0 / radius).powf(3.0 * bubble.gamma);
 
-        let r_eq = self.config.bubble_params.r0 as f32;
-        let gamma = AIR_POLYTROPIC_INDEX as f32;
-        let rho_l = DENSITY_WATER_NOMINAL as f32;
-        let sigma = SURFACE_TENSION_WATER as f32;
-        let p_vapor = VAPOR_PRESSURE_WATER as f32;
-
-        // Polytropic gas law: P_gas = P_g0 · (R_0/R_eq)^{3γ}
-        let p_gas = self.config.bubble_params.initial_gas_pressure as f32
-            * (self.config.bubble_params.r0 as f32 / r_eq).powf(3.0 * gamma);
-
-        // Young–Laplace surface tension term: 2σ/R
-        let p_surface = 2.0_f32 * sigma / r_eq;
-
-        // Ṙ = 0 (steady coupling residual)
-        let rdot = 0.0_f32;
-        let p_viscous = 4.0 * viscosity * rdot / (r_eq * r_eq);
-
+        // Ṙ = 0 (steady coupling residual): no viscous or inertial term.
         let p_internal = p_gas + p_vapor;
-        // p_external = ambient_pressure + pressure_forcing + p_surface + p_viscous
-        let p_external = be(coeus_autograd::scalar_add(
-            &pressure_forcing,
-            ambient_pressure + p_surface + p_viscous,
-        ))?;
+        // Static part of the liquid-side pressure; the acoustic perturbation
+        // is added on the tensor below.
+        let p_external_static = ambient_pressure + p_laplace;
 
-        // Pressure-driven acceleration term: (P_int − P_ext) / (ρ_l · R)
-        // = -(p_external - p_internal) / (rho_l * r_eq)
+        // R̈ = (P_int − P_ext_static − P_ac) / (ρ_l R)
+        let scale = -1.0 / (rho_l * radius);
+        let offset = (p_external_static - p_internal) as f32;
         let accel = be(coeus_autograd::scalar_mul(
-            &be(coeus_autograd::scalar_add(&p_external, -p_internal))?,
-            -1.0 / (rho_l * r_eq),
+            &be(coeus_autograd::scalar_add(acoustic_pressure, offset))?,
+            scale as f32,
         ))?;
-        // Inertial term: −(3/2) Ṙ²/R — zero since Ṙ = 0
-        let inertial = -1.5_f32 * rdot * rdot / r_eq;
 
         be(coeus_autograd::scalar_mul(
-            &be(coeus_autograd::scalar_add(&accel, inertial))?,
+            &accel,
             self.config.coupling_strength as f32,
         ))
     }

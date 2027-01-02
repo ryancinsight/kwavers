@@ -7,8 +7,6 @@ use crate::inverse::pinn::ml::physics::{
     BoundaryPosition, PinnCouplingInterface, PinnPhysicsCouplingType,
 };
 use coeus_autograd::Var;
-use kwavers_core::constants::cavitation::SURFACE_TENSION_WATER;
-use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 use kwavers_physics::acoustics::bubble_dynamics::{BubbleState, KellerMiksisModel};
 use std::collections::HashMap;
 
@@ -65,32 +63,41 @@ where
             .collect()
     }
 
-    /// Blake threshold pressure for cavitation nucleation.
+    /// Blake acoustic-amplitude threshold for cavitation nucleation (Pa).
     ///
-    /// ## Theorem
-    /// A nucleus of radius `R_n` and surface tension `σ` in a liquid at ambient
-    /// pressure `P_0` nucleates when the local pressure drops below
+    /// ## Theorem (Blake 1949; Leighton 1994 §2.3)
+    /// A gas nucleus of radius `R_n` with surface tension `σ` in a liquid at
+    /// ambient pressure `P_0` and vapour pressure `P_v` grows explosively once
+    /// the rarefaction amplitude exceeds
     ///
     /// ```text
-    /// P_Blake = P_0 + (2σ/R_n) · [√(2σ / (3 R_n P_0)) − 1]
+    /// P_g0    = P_0 − P_v + 2σ/R_n
+    /// P_Blake = P_0 − P_v + (4σ / 3R_n) · √(2σ / (3 P_g0 R_n))
     /// ```
     ///
-    /// Derived from equating the unstable equilibrium condition of the Rayleigh–
-    /// Plesset equation (Brennen 1995, *Cavitation and Bubble Dynamics*, §1.3).
+    /// This delegates to the canonical
+    /// `kwavers_physics::acoustics::mechanics::cavitation::core::thresholds::blake_threshold`.
+    /// It previously evaluated `P_0 + (2σ/R_n)·[√(2σ/(3 R_n P_0)) − 1]`, which is
+    /// not the Blake threshold: for a 5 µm nucleus in water it gave 81.2 kPa
+    /// instead of 104.3 kPa, so nucleation was flagged about 22 % too early.
     ///
     /// Returns `f64::INFINITY` for a non-positive nucleus radius or a negative
     /// surface tension (no finite threshold), following the guard convention of
     /// the core cavitation thresholds.
-    fn blake_threshold(r_nucleus: f64, surface_tension: f64, ambient_pressure: f64) -> f64 {
-        // Guard: with INFINITY, `detect_nucleation_sites`' magnitude comparison
-        // can never fire, so a non-physical nucleus nucleates nothing instead
-        // of comparing against NaN (R_n < 0) or a spurious finite value.
-        if r_nucleus <= 0.0 || surface_tension < 0.0 {
-            return f64::INFINITY;
-        }
-        let term1 = 2.0 * surface_tension / r_nucleus;
-        let term2 = (2.0 * surface_tension / (3.0 * r_nucleus * ambient_pressure)).sqrt() - 1.0;
-        ambient_pressure + term1 * term2
+    fn blake_threshold(
+        r_nucleus: f64,
+        surface_tension: f64,
+        ambient_pressure: f64,
+        vapor_pressure: f64,
+    ) -> f64 {
+        // With INFINITY, `detect_nucleation_sites`' magnitude comparison can
+        // never fire, so a non-physical nucleus nucleates nothing.
+        kwavers_physics::acoustics::mechanics::cavitation::core::thresholds::blake_threshold(
+            surface_tension,
+            r_nucleus,
+            ambient_pressure,
+            vapor_pressure,
+        )
     }
 
     /// Detect cavitation nucleation sites from the acoustic pressure field.
@@ -112,8 +119,10 @@ where
         y: &Var<f32, B>,
         z: Option<&Var<f32, B>>,
     ) -> Vec<(f64, f64, f64)> {
-        // Blake threshold: R_n = 5 μm, σ = SURFACE_TENSION_WATER (water at 20°C), P_0 = 1 atm
-        let p_blake = Self::blake_threshold(5e-6, SURFACE_TENSION_WATER, ATMOSPHERIC_PRESSURE);
+        // Blake threshold of the configured nucleus (radius, surface tension,
+        // ambient and vapour pressure all come from the bubble parameters).
+        let bubble = &self.config.bubble_params;
+        let p_blake = Self::blake_threshold(bubble.r0, bubble.sigma, bubble.p0, bubble.pv);
 
         let pressure_slice = pressure_field.tensor.as_slice();
         let x_slice = x.tensor.as_slice();
@@ -204,40 +213,72 @@ where
 #[cfg(test)]
 mod tests {
     use super::super::domain::CavitationCoupledDomain;
-    use kwavers_core::constants::cavitation::SURFACE_TENSION_WATER;
+    use kwavers_core::constants::cavitation::{SURFACE_TENSION_WATER, VAPOR_PRESSURE_WATER};
     use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 
     type B = coeus_core::MoiraiBackend;
 
+    fn blake(r: f64, sigma: f64) -> f64 {
+        CavitationCoupledDomain::<B>::blake_threshold(
+            r,
+            sigma,
+            ATMOSPHERIC_PRESSURE,
+            VAPOR_PRESSURE_WATER,
+        )
+    }
+
     /// Blake threshold guard: a non-positive nucleus radius or a negative
     /// surface tension has no finite threshold (INFINITY ⇒ the nucleation
     /// comparison can never fire), mirroring the core cavitation thresholds.
-    /// σ = 0 stays on the formula path, where the threshold reduces to P₀.
+    /// σ = 0 stays on the formula path, where the threshold reduces to P₀ − P_v.
     #[test]
     fn blake_threshold_infinite_for_nonphysical_inputs() {
-        assert!(CavitationCoupledDomain::<B>::blake_threshold(
-            0.0,
-            SURFACE_TENSION_WATER,
-            ATMOSPHERIC_PRESSURE
-        )
-        .is_infinite());
-        assert!(CavitationCoupledDomain::<B>::blake_threshold(
-            -5e-6,
-            SURFACE_TENSION_WATER,
-            ATMOSPHERIC_PRESSURE
-        )
-        .is_infinite());
-        assert!(CavitationCoupledDomain::<B>::blake_threshold(
-            5e-6,
-            -SURFACE_TENSION_WATER,
-            ATMOSPHERIC_PRESSURE
-        )
-        .is_infinite());
-        let sigma_zero =
-            CavitationCoupledDomain::<B>::blake_threshold(5e-6, 0.0, ATMOSPHERIC_PRESSURE);
+        assert!(blake(0.0, SURFACE_TENSION_WATER).is_infinite());
+        assert!(blake(-5e-6, SURFACE_TENSION_WATER).is_infinite());
+        assert!(blake(5e-6, -SURFACE_TENSION_WATER).is_infinite());
+        let sigma_zero = blake(5e-6, 0.0);
+        let expected = ATMOSPHERIC_PRESSURE - VAPOR_PRESSURE_WATER;
         assert!(
-            (sigma_zero - ATMOSPHERIC_PRESSURE).abs() < 1.0,
-            "σ = 0 must stay on the formula path: got {sigma_zero:.1}"
+            (sigma_zero - expected).abs() < 1.0e-9 * expected,
+            "σ = 0 must give P₀ − P_v = {expected:.1}: got {sigma_zero:.1}"
         );
+    }
+
+    /// The threshold equals the closed-form Blake amplitude
+    /// `P₀ − P_v + (4σ/3R)·√(2σ/(3 P_g0 R))`, `P_g0 = P₀ − P_v + 2σ/R`,
+    /// evaluated independently here for several nucleus radii.
+    #[test]
+    fn blake_threshold_matches_closed_form() {
+        let (p0, pv, sigma) = (
+            ATMOSPHERIC_PRESSURE,
+            VAPOR_PRESSURE_WATER,
+            SURFACE_TENSION_WATER,
+        );
+        for r in [0.5e-6, 1e-6, 5e-6, 50e-6] {
+            let laplace = 2.0 * sigma / r;
+            let p_g0 = p0 - pv + laplace;
+            let expected = p0 - pv + (2.0 * laplace / 3.0) * (laplace / (3.0 * p_g0)).sqrt();
+            let got = blake(r, sigma);
+            assert!(
+                (got - expected).abs() <= 1.0e-9 * expected,
+                "R = {r:e}: got {got}, expected {expected}"
+            );
+        }
+    }
+
+    /// Smaller nuclei are more strongly surface-tension stabilised, so the
+    /// threshold falls monotonically with radius towards P₀ − P_v, and a 5 µm
+    /// nucleus in water needs more than one atmosphere of rarefaction.
+    #[test]
+    fn blake_threshold_decreases_with_radius() {
+        let radii = [0.2e-6, 0.5e-6, 1e-6, 5e-6, 50e-6, 5e-3];
+        let values: Vec<f64> = radii
+            .iter()
+            .map(|&r| blake(r, SURFACE_TENSION_WATER))
+            .collect();
+        assert!(values.windows(2).all(|w| w[0] > w[1]), "{values:?}");
+        assert!(values[3] > ATMOSPHERIC_PRESSURE, "5 µm: {}", values[3]);
+        let floor = ATMOSPHERIC_PRESSURE - VAPOR_PRESSURE_WATER;
+        assert!((values[5] - floor) / floor < 0.01, "5 mm: {}", values[5]);
     }
 }
