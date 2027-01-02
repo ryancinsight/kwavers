@@ -1,7 +1,7 @@
 //! #1920: on-resistance and peak current are per drive mode, and the comparison checks each
 //! part's load current against its mode's figure.
 
-use aequitas::systems::si::quantities::ElectricPotential;
+use aequitas_014::systems::si::quantities::ElectricPotential;
 
 use crate::{compare_pulsers, find_pulser, pulser_dissipation, CurrentRating, SwitchingScheme};
 

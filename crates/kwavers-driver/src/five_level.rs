@@ -28,6 +28,10 @@
 //! Value-semantic unit tests against hand-computed references.
 
 use crate::driver::SwitchingScheme;
+use aequitas_014::systems::si::quantities::{
+    Capacitance, Dimensionless, ElectricPotential, Frequency, Power,
+};
+use electra_circuit::ultrasound as tx;
 
 /// Dynamic (charge/discharge) loss (W) of an `n_levels`-level drive swinging a
 /// capacitive load `c_load_f` through `v_pp` peak to peak:
@@ -57,20 +61,15 @@ pub fn dynamic_switching_loss_w(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    duty * freq_hz * c_load_f * v_pp * v_pp * level_loss_factor(n_levels, cr_efficiency)
-}
-
-/// `k(N, η_cr)` of [`dynamic_switching_loss_w`]: the N-level dynamic loss as
-/// a fraction of the 2-level `C·V_pp²` per cycle.
-fn level_loss_factor(n_levels: usize, cr_efficiency: f64) -> f64 {
-    match n_levels {
-        0 | 1 => f64::NAN,
-        2 => 1.0,
-        _ => {
-            let ideal_vs_3lv = 2.0 / (n_levels as f64 - 1.0);
-            0.5 * (1.0 - cr_efficiency * (1.0 - ideal_vs_3lv))
-        }
-    }
+    tx::dynamic_switching_loss(
+        Capacitance::from_base(c_load_f),
+        ElectricPotential::from_base(v_pp),
+        Frequency::from_base(freq_hz),
+        Dimensionless::from_base(duty),
+        n_levels,
+        Dimensionless::from_base(cr_efficiency),
+    )
+    .into_base()
 }
 
 /// Dynamic loss (W) for an N-level pulser with charge recycling, relative to
@@ -87,13 +86,23 @@ fn level_loss_factor(n_levels: usize, cr_efficiency: f64) -> f64 {
 /// * `cr_efficiency` — charge-recycling efficiency, 0 = none, 1 = perfect.
 #[must_use]
 pub fn nlevel_dynamic_loss_w(p_3lv: f64, n_levels: usize, cr_efficiency: f64) -> f64 {
-    2.0 * p_3lv * level_loss_factor(n_levels, cr_efficiency)
+    tx::nlevel_dynamic_loss(
+        Power::from_base(p_3lv),
+        n_levels,
+        Dimensionless::from_base(cr_efficiency),
+    )
+    .into_base()
 }
 
 /// Power saving (W) from using N-level drive instead of 3-level.
 #[must_use]
 pub fn nlevel_power_saving_w(p_3lv: f64, n_levels: usize, cr_efficiency: f64) -> f64 {
-    p_3lv - nlevel_dynamic_loss_w(p_3lv, n_levels, cr_efficiency)
+    tx::nlevel_power_saving(
+        Power::from_base(p_3lv),
+        n_levels,
+        Dimensionless::from_base(cr_efficiency),
+    )
+    .into_base()
 }
 
 /// Efficiency gain: ratio of matched vs direct-drive efficiency for
@@ -107,20 +116,13 @@ pub fn nlevel_efficiency(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    efficiency_against_loss(
-        p_acoustic_w,
-        nlevel_dynamic_loss_w(p_3lv_dynamic_w, n_levels, cr_efficiency),
+    tx::nlevel_efficiency(
+        Power::from_base(p_acoustic_w),
+        Power::from_base(p_3lv_dynamic_w),
+        n_levels,
+        Dimensionless::from_base(cr_efficiency),
     )
-}
-
-/// `P_ac / (P_ac + P_loss)`, 0 when the sum is not positive.
-fn efficiency_against_loss(p_acoustic_w: f64, p_loss_w: f64) -> f64 {
-    let total = p_acoustic_w + p_loss_w;
-    if total > 0.0 {
-        p_acoustic_w / total
-    } else {
-        0.0
-    }
+    .into_base()
 }
 
 /// Charge-recycling efficiency of a catalogued part's multi-level drive, read from its
@@ -143,7 +145,13 @@ pub fn nlevel_energy_per_cycle_j(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    dynamic_switching_loss_w(c_load_f, v_pp, 1.0, 1.0, n_levels, cr_efficiency)
+    tx::nlevel_energy_per_cycle(
+        Capacitance::from_base(c_load_f),
+        ElectricPotential::from_base(v_pp),
+        n_levels,
+        Dimensionless::from_base(cr_efficiency),
+    )
+    .into_base()
 }
 
 /// Count of non-supply rails required for an N-level topology, with GND counted as one rail.
@@ -154,13 +162,7 @@ pub fn nlevel_energy_per_cycle_j(
 /// incremental rail count an N-level driver requires beyond a 3-level baseline.
 #[must_use]
 pub fn nlevel_rails(n_levels: usize) -> usize {
-    if n_levels <= 3 {
-        1
-    } else if n_levels <= 5 {
-        2
-    } else {
-        n_levels - 2
-    }
+    tx::nlevel_rails(n_levels)
 }
 
 /// Summary comparison of 3-level return-to-zero vs 5-level drive.
@@ -193,28 +195,34 @@ pub fn compare_drive_topologies(
     freq_hz: f64,
     duty: f64,
     p_acoustic_w: f64,
-) -> Vec<LevelComparison> {
-    let loss = |scheme: SwitchingScheme| scheme.dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
-    let p_dyn_3lv = loss(SwitchingScheme::ReturnToZero);
-    [
+) -> [LevelComparison; 3] {
+    let rows = tx::compare_drive_topologies(
+        Capacitance::from_base(c_load_f),
+        ElectricPotential::from_base(v_pp),
+        Frequency::from_base(freq_hz),
+        Dimensionless::from_base(duty),
+        Power::from_base(p_acoustic_w),
+    );
+    let schemes = [
         SwitchingScheme::ReturnToZero,
         crate::component_db::FIVE_LEVEL_INTEGRATED,
         crate::component_db::FIVE_LEVEL_EXTERNAL_FET,
-    ]
-    .into_iter()
-    .map(|scheme| {
-        let dynamic_loss_w = loss(scheme);
+    ];
+    std::array::from_fn(|i| {
+        let row = rows[i];
+        let scheme = schemes[i];
+        debug_assert_eq!(row.n_levels, scheme.n_levels());
+        debug_assert_eq!(row.cr_efficiency.into_base(), scheme.cr_efficiency());
         LevelComparison {
             scheme,
-            n_levels: scheme.n_levels(),
-            cr_efficiency: scheme.cr_efficiency(),
-            dynamic_loss_w,
-            power_saving_w: p_dyn_3lv - dynamic_loss_w,
-            efficiency: efficiency_against_loss(p_acoustic_w, dynamic_loss_w),
-            additional_rails: nlevel_rails(scheme.n_levels()) - nlevel_rails(3),
+            n_levels: row.n_levels,
+            cr_efficiency: row.cr_efficiency.into_base(),
+            dynamic_loss_w: row.dynamic_loss.into_base(),
+            power_saving_w: row.power_saving.into_base(),
+            efficiency: row.efficiency.into_base(),
+            additional_rails: row.additional_rails,
         }
     })
-    .collect()
 }
 
 #[cfg(test)]

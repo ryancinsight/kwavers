@@ -3,7 +3,7 @@
 //! consumes), and [`DriverManifest::validate_v2_energy_budget`] — the routed-ampacity / per-tile
 //! dissipation gate that ties acoustic accounting to the copper place-and-route actually emitted.
 
-use aequitas::systems::si::quantities::{
+use aequitas_014::systems::si::quantities::{
     Capacitance, ElectricCurrent, ElectricPotential, Frequency,
 };
 

@@ -100,11 +100,12 @@ dependencies = [
 
 [[package]]
 name = "aequitas"
-version = "0.14.4"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a9056974be1a07c31c70e1dc112e510618acc9bf03ed5232537091709d2013"
+checksum = "d42d4fef1566aae9bf1d1b4047979430d43911dc6f0eac0db4659a2f9cce1cc8"
 dependencies = [
- "eunomia 0.14.1",
+ "eunomia 0.14.10",
+ "serde",
  "typenum",
 ]
 
@@ -425,6 +426,16 @@ checksum = "86f1719cc36180eebfed4c899787a9946eb629c69c4e5d72ddbcdc54264efeff"
 dependencies = [
  "aequitas 0.11.0",
  "eunomia 0.13.17",
+]
+
+[[package]]
+name = "athena-core"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06e4aa238ab4cb8ca77a7ea6d62e7fc1b358f31e32adb4a49824e68481350319"
+dependencies = [
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
 ]
 
 [[package]]
@@ -1303,33 +1314,30 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66d85730912991b9dd68d03f0607fe7f78e1ed4cfbc229b93910e378096e51d9"
+version = "0.16.0"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "electra-network",
- "eunomia 0.14.1",
+ "eunomia 0.14.10",
  "proteus-mat 0.8.4",
 ]
 
 [[package]]
 name = "electra-board"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4449c8fa42ff75140b8d13c07fbfa390d4b7001d0c6a82e1d37eaf138f97c9b4"
+version = "0.13.2"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "tyche-core 0.8.1",
 ]
 
 [[package]]
 name = "electra-board-field"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59b7fe16c7c90d78a6ea870600976d670b79a0d53e819cc283729a8f8d1be9aa"
+version = "0.18.0"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "electra-ac",
  "electra-board",
  "electra-network",
@@ -1337,19 +1345,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "electra-circuit"
+version = "0.20.0"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
+dependencies = [
+ "aequitas 0.14.6",
+ "athena-core 0.9.0",
+ "electra-ac",
+ "electra-network",
+ "eunomia 0.14.10",
+ "horae-time 0.10.4",
+ "tyche-core 0.8.1",
+]
+
+[[package]]
 name = "electra-network"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1868bc6a06f61eeadc596a7c58e5ad429f6d3c78fd535084414a8b13f1fcd8d9"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
 ]
 
 [[package]]
 name = "electra-schematic"
 version = "0.9.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebd8a64bbfd0a780260d53c72f945fd3030ca82099b89c6f752c9abf3d455f12"
+source = "git+https://github.com/ryancinsight/electra?rev=88d09848de0dc9402e9abfa63319874a8a3a532a#88d09848de0dc9402e9abfa63319874a8a3a532a"
 
 [[package]]
 name = "emath"
@@ -1453,9 +1473,9 @@ dependencies = [
 
 [[package]]
 name = "eunomia"
-version = "0.14.1"
+version = "0.14.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "620c451f2d519bc3fe36957d1dd0f94ddf2e65bf08dd4ede4bc99406bbe5e21e"
+checksum = "726119ab4264cb0f5164ed2436cc2f76b906df3f2f8ed178fe2050f69e1caae3"
 dependencies = [
  "eunomia-derive 0.13.0",
  "libm",
@@ -1657,8 +1677,8 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "481a5a65ccc447bff52aa8d1b6f10932fba7c756fb1b2c70df1b3602353aa630"
 dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.14.1",
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
 ]
 
 [[package]]
@@ -1691,9 +1711,9 @@ version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21ca9b6379666707291add3155d97a2e4df388a31ddc1a55a2bbf60619e3acef"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "consus-zip 0.6.0",
- "eunomia 0.14.1",
+ "eunomia 0.14.10",
  "gaia-cartesian 0.7.1",
  "geometry-predicates",
  "hashbrown 0.17.2",
@@ -2042,6 +2062,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "horae-time"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9eda127c2c8c8a412babd5f7ddb51fe887a78793ba59f2dc481d081ec5ce94a"
+dependencies = [
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2351,8 +2381,8 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b21ff90dc1203e3d4c33731aea9f997f206be2c81d0f1f34e31a151e1a0b2e5e"
 dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.14.1",
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
 ]
 
 [[package]]
@@ -2862,13 +2892,14 @@ dependencies = [
 
 [[package]]
 name = "kwavers-driver"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "aequitas 0.5.0",
  "electra-ac",
  "electra-board",
  "electra-board-field",
+ "electra-circuit",
  "electra-network",
  "electra-schematic",
  "eunomia 0.12.1",
@@ -3048,7 +3079,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia 0.12.1",
- "horae-time",
+ "horae-time 0.4.0",
  "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",
@@ -3368,7 +3399,7 @@ version = "0.56.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "351884bffb1f8b9cda90dd03d21780d15deba3f1d61ce8710e7fdf5fd577f731"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "eunomia 0.13.17",
  "mnemosyne-memory 0.11.0",
  "serde",
@@ -3381,8 +3412,8 @@ version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b181fd01433c33cf01676654d2a3a36bac70f4527ceba1f1ca76004a4e694e2"
 dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.14.1",
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -3439,7 +3470,7 @@ version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7b2f0103411f22d227530af99bd1330859203152378d771c0380722489de66d"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "eunomia 0.13.17",
  "hermes-simd 0.12.0",
  "leto 0.56.1",
@@ -3830,7 +3861,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6fdf9c768d649937f6b4974fe1e53a1b67b690fee70f6c6f3db573d6b217e08"
 dependencies = [
- "aequitas 0.14.4",
+ "aequitas 0.14.6",
  "libc",
  "themis-topology",
  "windows-sys 0.101.0",
@@ -4605,8 +4636,8 @@ version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6749ec484704c7ac06192bcdb5eaf1d29fe8d47fcce66ce730a807b5390fcfa"
 dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.14.1",
+ "aequitas 0.14.6",
+ "eunomia 0.14.10",
 ]
 
 [[package]]
@@ -6404,7 +6435,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4bc1ce8f6e06a8263b6379805182e3fe7440b09b681ef4d65a7e47053acddda"
 dependencies = [
- "eunomia 0.14.1",
+ "eunomia 0.14.10",
 ]
 
 [[package]]

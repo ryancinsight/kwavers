@@ -10,7 +10,7 @@
 //! placed in the rails as the waveform requires ([`VoltageRange::excursion`]) and the resulting
 //! excursion, itself a [`VoltageRange`], is what a T/R switch must contain.
 
-use aequitas::systems::si::quantities::ElectricPotential;
+use aequitas_014::systems::si::quantities::ElectricPotential;
 
 use super::SwitchingScheme;
 

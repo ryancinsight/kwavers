@@ -64,7 +64,6 @@ pub fn ampacity_check(
         |n| ElectricCurrent::from_base(current_a(n)),
         TemperatureDifference::from_base(dt_c),
         electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
-        false,
     )
     .into_iter()
     .map(|d| AmpacityDeficit {

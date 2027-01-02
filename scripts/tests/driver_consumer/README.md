@@ -1,6 +1,6 @@
 # External Driver qualification
 
-This standalone Cargo workspace targets exactly `kwavers-driver 0.9.0`. Cargo enables Driver's actual default through the consumer's `io` feature. The `kwavers` feature forwards only the Transducer feature. Each matrix cell is a separate invocation. The replay verifies one registry identity per Electra dependency and checks that Driver links all five in every cell. The test binary imports Driver through the public crate API.
+This standalone Cargo workspace targets exactly `kwavers-driver 0.10.0`. Cargo enables Driver's actual default through the consumer's `io` feature. The `kwavers` feature enables the Transducer integration with its legacy Aequitas API. Each matrix cell is a separate invocation. The replay verifies one registry identity per Electra dependency and checks that Driver links all six in every cell. The test binary imports Driver through the public crate API.
 
 Use Rust 1.97.0, cargo-nextest and Python 3.12 or newer. After publication, run the registry check from this directory.
 
@@ -13,7 +13,7 @@ The runner resolves a fresh registry graph once, saves its Cargo.lock in the out
 To rehearse a packaged candidate, give the same runner an archive. For example:
 
 ```sh
-python3 replay.py --archive /path/to/kwavers-driver-0.9.0.crate --output /tmp/driver-preview-results --bench
+python3 replay.py --archive /path/to/kwavers-driver-0.10.0.crate --output /tmp/driver-preview-results --bench
 ```
 
 The runner copies the consumer to a temporary directory, extracts the candidate, and changes only Driver's dependency to the exact unpacked archive. All transitive dependencies must resolve to crates.io. The registry replay requires all dependencies from crates.io. Cargo verifies downloaded archives against registry checksums, and the replay records the driver checksum. A candidate rehearsal cannot supply a registry receipt for an unpublished version.

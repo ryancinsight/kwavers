@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 DRIVER_PIN = tomllib.loads((ROOT / "Cargo.toml").read_text())["dependencies"]["kwavers-driver"]["version"]
 assert DRIVER_PIN.startswith("=")
-ELECTRA = {"electra-ac", "electra-board", "electra-board-field", "electra-network", "electra-schematic"}
+ELECTRA = {"electra-ac", "electra-circuit", "electra-board", "electra-board-field", "electra-network", "electra-schematic"}
 ROWS = {
     "neither": (["--no-default-features"], []),
     "default": ([], ["default", "io"]),

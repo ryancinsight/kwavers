@@ -6,6 +6,11 @@
 
 use super::dwell::DwellPattern;
 use super::scheme::SwitchingScheme;
+use aequitas_014::systems::si::quantities::{
+    Capacitance, Dimensionless, ElectricCharge, ElectricCurrent, ElectricPotential,
+    ElectricalImpedance, Frequency,
+};
+use electra_circuit::ultrasound as tx;
 
 /// One switch path of a pulser output (the pull-up that charges the load or the pull-down that
 /// discharges it): its on-resistance below saturation and the peak current it delivers (#1920).
@@ -45,19 +50,22 @@ impl OutputPath {
     /// resistance in the loop.
     #[must_use]
     pub fn demanded_current_a(self, step_v: f64, r_series_ohm: f64) -> f64 {
-        let r = self.r_on_ohm + r_series_ohm;
-        if r > 0.0 {
-            step_v.abs() / r
-        } else {
-            f64::INFINITY
-        }
+        tx::OutputPath::from(self)
+            .demanded_current(
+                ElectricPotential::from_base(step_v),
+                ElectricalImpedance::from_base(r_series_ohm),
+            )
+            .into_base()
     }
 
     /// Whether an edge of `step_v` through `r_series_ohm` asks this path for more than its peak
     /// current, so the path saturates and the edge is current-limited.
     #[must_use]
     pub fn saturates(self, step_v: f64, r_series_ohm: f64) -> bool {
-        self.demanded_current_a(step_v, r_series_ohm) > self.peak_current_a
+        tx::OutputPath::from(self).saturates(
+            ElectricPotential::from_base(step_v),
+            ElectricalImpedance::from_base(r_series_ohm),
+        )
     }
 
     /// Fraction of one edge's `½·C·ΔV²` loss dissipated in the series resistor.
@@ -72,17 +80,10 @@ impl OutputPath {
     /// device taking the rest.
     #[must_use]
     pub fn series_share(self, step_v: f64, r_series_ohm: f64) -> f64 {
-        let r = self.r_on_ohm + r_series_ohm;
-        if r <= 0.0 {
-            // Neither resistance specified: charge the whole edge loss to the device.
-            return 0.0;
-        }
-        let step = step_v.abs();
-        if !self.saturates(step, r_series_ohm) {
-            return r_series_ohm / r;
-        }
-        let i_sat = self.peak_current_a;
-        r_series_ohm * i_sat * (2.0 * step - i_sat * r) / (step * step)
+        tx::OutputPath::from(self).series_share(
+            ElectricPotential::from_base(step_v),
+            ElectricalImpedance::from_base(r_series_ohm),
+        )
     }
 
     /// Time (s) an edge of `step_v` through `r_series_ohm` takes to charge `c_load_f` to within
@@ -97,29 +98,13 @@ impl OutputPath {
     /// alone from `v₁ = ΔV`, `τ·ln(1/ε)`.
     #[must_use]
     pub fn edge_time_s(self, step_v: f64, r_series_ohm: f64, c_load_f: f64) -> f64 {
-        let step = step_v.abs();
-        if step == 0.0 {
-            return 0.0;
-        }
-        let r = self.r_on_ohm + r_series_ohm;
-        let settled = EDGE_SETTLE_FRACTION * step;
-        // Remaining step when the path leaves saturation: the whole step if it never saturates.
-        let v1 = if self.saturates(step, r_series_ohm) {
-            self.peak_current_a * r
-        } else {
-            step
-        };
-        let slew = if v1 < step {
-            c_load_f * (step - v1.max(settled)) / self.peak_current_a
-        } else {
-            0.0
-        };
-        let tail = if v1 > settled {
-            r * c_load_f * (v1 / settled).ln()
-        } else {
-            0.0
-        };
-        slew + tail
+        tx::OutputPath::from(self)
+            .edge_time(
+                ElectricPotential::from_base(step_v),
+                ElectricalImpedance::from_base(r_series_ohm),
+                Capacitance::from_base(c_load_f),
+            )
+            .into_base()
     }
 }
 
@@ -128,7 +113,39 @@ impl OutputPath {
 /// has delivered `1 − ε` of the step's charge and `1 − ε²` of its `½·C·ΔV²` loss, so the loss
 /// model holds to 0.01 % and the drive amplitude to 1 % once every edge settles this far within
 /// the dwell of its destination level (#1920, #1938).
-pub const EDGE_SETTLE_FRACTION: f64 = 0.01;
+pub const EDGE_SETTLE_FRACTION: f64 = tx::EDGE_SETTLE_FRACTION;
+
+impl From<OutputPath> for tx::OutputPath {
+    fn from(p: OutputPath) -> Self {
+        Self::new(
+            ElectricalImpedance::from_base(p.r_on_ohm),
+            ElectricCurrent::from_base(p.peak_current_a),
+        )
+    }
+}
+impl From<tx::OutputPath> for OutputPath {
+    fn from(p: tx::OutputPath) -> Self {
+        Self::new(p.r_on.into_base(), p.peak_current.into_base())
+    }
+}
+impl From<OutputStage> for tx::OutputStage {
+    fn from(s: OutputStage) -> Self {
+        Self {
+            source: s.source.into(),
+            sink: s.sink.into(),
+            zero_clamp: s.zero_clamp.map(Into::into),
+        }
+    }
+}
+impl From<tx::OutputStage> for OutputStage {
+    fn from(s: tx::OutputStage) -> Self {
+        Self {
+            source: s.source.into(),
+            sink: s.sink.into(),
+            zero_clamp: s.zero_clamp.map(Into::into),
+        }
+    }
+}
 
 /// A pulser output stage: the path that charges the load (pull-up, `P`-channel or high side;
 /// rising edges) and the one that discharges it (pull-down, `N`-channel, clamp or low side;
@@ -161,12 +178,7 @@ impl OutputStage {
     /// [`crate::thermally_derated_efficiency`]); saturation currents are kept.
     #[must_use]
     pub fn with_r_on_scaled(self, factor: f64) -> Self {
-        let scale = |p: OutputPath| OutputPath::new(p.r_on_ohm * factor, p.peak_current_a);
-        Self {
-            source: scale(self.source),
-            sink: scale(self.sink),
-            zero_clamp: self.zero_clamp.map(scale),
-        }
+        tx::OutputStage::from(self).with_r_on_scaled(factor).into()
     }
 }
 
@@ -253,59 +265,111 @@ impl PulserOp {
     }
 }
 
-/// Derive the per-channel pulser dissipation from the operating point.
-///
-/// The dynamic loss depends on the drive waveform through [`PulserOp::scheme`]
-/// ([`SwitchingScheme::dynamic_loss_w`]); with fewer than two levels it is `NaN`.
-#[must_use]
-pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
-    let dynamic_total = op
-        .scheme
-        .dynamic_loss_w(op.c_load_f, op.v_pp, op.drive_hz, op.duty);
-    let step = op.scheme.edge_step(op.v_pp);
-    let (source, sink) = (op.output.source, op.output.sink);
-    let r = op.r_series_ohm;
-    let levels = op.scheme.n_levels();
-    let (rail, zero) = op.dwell.path_fractions(levels);
-    let mut series_share = 0.5 * (source.series_share(step, r) + sink.series_share(step, r));
-    let mut peak_edge_current_a = source
-        .demanded_current_a(step, r)
-        .max(sink.demanded_current_a(step, r));
-    let mut current_limited = source.saturates(step, r) || sink.saturates(step, r);
-    let mut edge_time_s = source
-        .edge_time_s(step, r, op.c_load_f)
-        .max(sink.edge_time_s(step, r, op.c_load_f));
-    let mut fraction = rail.min(zero);
-    if let Some(clamp) = op.output.zero_clamp.filter(|_| levels % 2 == 1) {
-        // Two of 2(N−1) equal steps end at zero, replacing one source and one sink
-        // edge. Distribute modeled recycling losses in the same proportions as before.
-        series_share += (clamp.series_share(step, r) - series_share) / (levels - 1) as f64;
-        peak_edge_current_a = peak_edge_current_a.max(clamp.demanded_current_a(step, r));
-        current_limited |= clamp.saturates(step, r);
-        // The slowest path need not be the one with the shortest dwell. Compare
-        // utilization ratios, keeping both times from the same physical transition.
-        let clamp_time = clamp.edge_time_s(step, r, op.c_load_f);
-        if clamp_time * rail > edge_time_s * zero {
-            edge_time_s = clamp_time;
-            fraction = zero;
-        } else {
-            fraction = rail;
+impl From<tx::PulserDissipation> for PulserDissipation {
+    fn from(d: tx::PulserDissipation) -> Self {
+        Self {
+            dynamic_total: d.dynamic_total.into_base(),
+            dynamic_device: d.dynamic_device.into_base(),
+            dynamic_series_r: d.dynamic_series_r.into_base(),
+            gate: d.gate.into_base(),
+            recovery: d.recovery.into_base(),
+            device_total: d.device_total.into_base(),
+            peak_edge_current_a: d.peak_edge_current.into_base(),
+            current_limited: d.current_limited,
+            edge_time_s: d.edge_time.into_base(),
+            step_time_s: d.step_time.into_base(),
         }
     }
-    let dynamic_series_r = dynamic_total * series_share;
-    let dynamic_device = dynamic_total - dynamic_series_r;
-    let gate = op.duty * op.q_g_c * op.v_gate * op.drive_hz;
-    let recovery = op.duty * op.q_rr_c * op.v_pp * op.drive_hz;
-    PulserDissipation {
-        dynamic_total,
-        dynamic_device,
-        dynamic_series_r,
-        gate,
-        recovery,
-        device_total: dynamic_device + gate + recovery,
-        peak_edge_current_a,
-        current_limited,
-        edge_time_s,
-        step_time_s: fraction / op.drive_hz,
+}
+
+impl PulserOp {
+    /// Evaluate this catalog operating point using the typed Electra pulser.
+    ///
+    /// # Errors
+    /// Returns an error for invalid drive, hardware or dwell parameters.
+    pub fn electrical_dissipation(&self) -> Result<tx::PulserDissipation, tx::UltrasoundError> {
+        match self.scheme {
+            SwitchingScheme::TwoLevel => self.evaluate::<tx::Unipolar>(),
+            SwitchingScheme::ReturnToZero => self.evaluate::<tx::Bipolar>(),
+            SwitchingScheme::MultiLevel(d) if d.levels() == 5 => {
+                self.evaluate::<tx::MultiLevel<5>>()
+            }
+            // Runtime designs have no fixed count. Electra uses the requested
+            // count for every transition and charge-recovery calculation.
+            SwitchingScheme::MultiLevel(_) => self.evaluate::<tx::MultiLevel<4>>(),
+        }
     }
+
+    fn evaluate<T: tx::PulserTopology>(
+        &self,
+    ) -> Result<tx::PulserDissipation, tx::UltrasoundError> {
+        let v = ElectricPotential::from_base(self.v_pp);
+        let rails = if self.scheme.is_ground_symmetric() {
+            tx::VoltageRange::bipolar(v * 0.5)?
+        } else {
+            tx::VoltageRange::unipolar(v)?
+        };
+        let pulser = tx::HvPulser::<T>::builder()
+            .rails(rails)
+            .output_stage(self.output.into())
+            .gate_charge(
+                ElectricCharge::from_base(self.q_g_c),
+                ElectricPotential::from_base(self.v_gate),
+            )
+            .reverse_recovery(ElectricCharge::from_base(self.q_rr_c))
+            .cr_efficiency(Dimensionless::from_base(self.scheme.cr_efficiency()))
+            .build()?;
+        let levels = self.scheme.n_levels();
+        let (rail_fraction, zero) = self.dwell.path_fractions(levels);
+        // Even staircases skip ground. The driver represents that absence
+        // with infinity, whereas Electra expects finite dwell fractions.
+        let zero_fraction = if levels % 2 == 0 { rail_fraction } else { zero };
+        if !(rail_fraction.is_finite()
+            && rail_fraction > 0.0
+            && zero_fraction.is_finite()
+            && zero_fraction > 0.0)
+        {
+            return Err(tx::UltrasoundError::InvalidParameter(
+                "invalid waveform dwell",
+            ));
+        }
+        let dwell = tx::DwellPattern::Asymmetric {
+            rail_fraction,
+            zero_fraction,
+        };
+        let frequency = Frequency::from_base(self.drive_hz);
+        let duty = Dimensionless::from_base(self.duty);
+        let load = Capacitance::from_base(self.c_load_f);
+        let series = ElectricalImpedance::from_base(self.r_series_ohm);
+        if T::LEVELS == levels {
+            pulser.try_dissipation(frequency, duty, load, v, series, dwell)
+        } else {
+            pulser
+                .dissipation_for_levels(levels, frequency, duty, load, v, series, dwell)
+                .checked()
+        }
+    }
+}
+
+/// Evaluate the per-channel pulser dissipation in SI units.
+///
+/// Invalid configurations return nonfinite losses and a failed settlement check.
+/// Use [`PulserOp::electrical_dissipation`] for typed diagnostics and output.
+#[must_use]
+pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
+    op.electrical_dissipation().map_or(
+        PulserDissipation {
+            dynamic_total: f64::NAN,
+            dynamic_device: f64::NAN,
+            dynamic_series_r: f64::NAN,
+            gate: f64::NAN,
+            recovery: f64::NAN,
+            device_total: f64::NAN,
+            peak_edge_current_a: f64::NAN,
+            current_limited: false,
+            edge_time_s: f64::NAN,
+            step_time_s: f64::NAN,
+        },
+        Into::into,
+    )
 }

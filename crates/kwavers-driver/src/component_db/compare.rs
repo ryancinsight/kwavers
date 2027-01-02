@@ -1,7 +1,7 @@
 //! Candidate-IC comparison and the 96-channel recommendation: filter the catalog to viable parts,
 //! run each through the pulser loss model, and rank by a composite cost/power/area/routing score.
 
-use aequitas::systems::si::quantities::ElectricPotential;
+use aequitas_014::systems::si::quantities::ElectricPotential;
 
 use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme, VoltageDerating};
 

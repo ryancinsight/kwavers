@@ -2,8 +2,8 @@
 //! pulser ICs through the loss model and report each one's device heat, efficiency, thermal duty
 //! headroom and matching-tank parameters so the design can pick a part.
 
-use aequitas::systems::si::quantities::TemperatureDifference;
-use aequitas::systems::si::units::Kelvin;
+use aequitas_014::systems::si::quantities::TemperatureDifference;
+use aequitas_014::systems::si::units::Kelvin;
 
 use super::pulser::{pulser_dissipation, OutputStage, PulserOp};
 use super::rating::max_safe_duty;
@@ -23,7 +23,7 @@ pub struct ComponentComparison {
     /// Device-side dynamic switching loss (W): the device's R_on fraction of the
     /// dynamic loss of the IC's own drive waveform (`D·f·C·V_pp²·k(N)`).
     /// Lower R_on reduces this term; the complement (`dynamic_series_r`) goes into the external
-    /// damping resistor and is not affected by which IC is fitted.
+    /// damping resistor and depends on the fitted IC and its current limits.
     pub device_w: f64,
     /// Power conversion efficiency (0–1).
     pub efficiency: f64,
@@ -70,9 +70,8 @@ pub fn compare_driver_ics_at(
                 q_rr_c,
             };
             let d = pulser_dissipation(&op);
-            // Efficiency for IC comparison uses device-only losses; the external series
-            // damping resistor dissipates the same energy regardless of which IC is fitted
-            // (it is not part of the IC under evaluation).
+            // The historical comparison reports device-only efficiency. For
+            // whole-channel efficiency the sweep also includes resistor heat.
             let eta = driver_efficiency(p_acoustic_w, d.device_total);
             let md = max_safe_duty(
                 duty,
