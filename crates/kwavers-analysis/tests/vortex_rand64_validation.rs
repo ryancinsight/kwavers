@@ -227,10 +227,7 @@ fn library_score(elems: &[[f64; 3]], w: &[Complex64], study: &StudyScore) -> Lib
 }
 
 fn assert_close(actual: f64, expected: f64, tol: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= tol,
-        "{what}: got {actual}, expected {expected} +/- {tol}"
-    );
+    eunomia::assert_close!(what, actual, expected, eunomia::Tol::Abs(tol));
 }
 
 // The measured values are the validation record; they are printed

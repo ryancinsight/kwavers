@@ -3,7 +3,8 @@
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
 use gaia_cartesian::{
-    centered_sample_position, nearest_sample_index_clamped, uniform_displacement, Centered, Grid,
+    centered_sample_position, nearest_sample_index_clamped, uniform_displacement, AxisSpacing,
+    Centered, Grid,
 };
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::sinc;
@@ -67,11 +68,11 @@ impl GridSpec {
     #[must_use]
     pub fn center_at(self, ix: usize, iy: usize, iz: usize) -> ElementPosition {
         let (nx, ny, nz) = self.dimensions;
-        let spacing = Length::from_base(self.spacing_m);
+        let spacing = AxisSpacing::from_base(self.spacing_m);
         ElementPosition {
-            x: centered_sample_position(nx, ix as f64, spacing),
-            y: centered_sample_position(ny, iy as f64, spacing),
-            z: centered_sample_position(nz, iz as f64, spacing),
+            x: centered_sample_position(nx, ix as f64, spacing).length(),
+            y: centered_sample_position(ny, iy as f64, spacing).length(),
+            z: centered_sample_position(nz, iz as f64, spacing).length(),
         }
     }
 

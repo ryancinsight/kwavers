@@ -1,6 +1,6 @@
 //! Decoupling proximity — PDN constraint, delegating to [`electra_board::verify::decoupling`].
 
-use aequitas_014::systems::si::{quantities::Length, units::Millimeter};
+use aequitas::systems::si::{quantities::Length, units::Millimeter};
 
 use crate::place::component::Component;
 use crate::place::footprint::FootprintDef;

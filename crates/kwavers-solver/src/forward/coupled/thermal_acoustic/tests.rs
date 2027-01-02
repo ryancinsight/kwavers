@@ -3,10 +3,7 @@ use kwavers_core::test_support::assert_invalid_input;
 
 fn assert_close(actual: f64, expected: f64) {
     let bound = 8.0 * f64::EPSILON * expected.abs().max(1.0);
-    assert!(
-        (actual - expected).abs() <= bound,
-        "actual {actual} differs from expected {expected} by more than {bound}"
-    );
+    eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(bound));
 }
 
 #[test]

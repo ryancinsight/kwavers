@@ -73,7 +73,9 @@ impl Source for SimpleCustomSource {
             return;
         };
         for (pos_idx, &(x, y, z)) in self.positions.iter().enumerate() {
-            if let Some([i, j, k]) = geometry.locate_including_upper([x, y, z]) {
+            if let Some([i, j, k]) = geometry
+                .locate_including_upper([x, y, z].map(gaia_cartesian::WorldPosition::from_base))
+            {
                 mask[[i, j, k]] = self.weights[pos_idx];
             }
         }
@@ -105,13 +107,18 @@ impl Source for SimpleCustomSource {
         let Ok(geometry) = grid.prepare_cell_lookup() else {
             return 0.0;
         };
-        let Some(query_index) = geometry.locate_including_upper([x, y, z]) else {
+        let Some(query_index) = geometry
+            .locate_including_upper([x, y, z].map(gaia_cartesian::WorldPosition::from_base))
+        else {
             return 0.0;
         };
 
         let mut weight_at_cell = None;
         for (pos_idx, &(px, py, pz)) in self.positions.iter().enumerate() {
-            if geometry.locate_including_upper([px, py, pz]) == Some(query_index) {
+            if geometry
+                .locate_including_upper([px, py, pz].map(gaia_cartesian::WorldPosition::from_base))
+                == Some(query_index)
+            {
                 weight_at_cell = Some(self.weights[pos_idx]);
             }
         }

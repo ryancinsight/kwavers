@@ -28,7 +28,7 @@ pub fn read_calibrated_nifti(
         ))
     };
     let document = NiftiDocument::read(path).map_err(|err| load_error(&err))?;
-    let mm_per_unit = if let Some(affine) = measured {
+    if let Some(affine) = measured {
         let linear = ritk_spatial::Direction::<3>::from_row_major(std::array::from_fn(|i| {
             affine[i / 3][i % 3]
         }));
@@ -40,10 +40,9 @@ pub fn read_calibrated_nifti(
                 "invalid independently measured voxel-to-LPS affine".into(),
             ));
         }
-        1.0
     } else {
-        spatial_scale_to_mm(document.header(), path)?
-    };
+        validate_spatial_units(document.header(), path)?;
+    }
     // Decode the same bytes whose header was checked, inflating gzip only once.
     let image =
         ritk_io::read_nifti_from_bytes_native(document.uncompressed_bytes(), &SequentialBackend)
@@ -57,21 +56,12 @@ pub fn read_calibrated_nifti(
             affine[0][a].hypot(affine[1][a]).hypot(affine[2][a])
         })
         .into();
-        return Ok(volume);
     }
-    // The native reader converts RAS to LPS but leaves the file's length unit.
-    // Convert the linear part and translation together, leaving the homogeneous row intact.
-    for row in &mut volume.affine[..3] {
-        for value in row {
-            *value *= mm_per_unit;
-        }
-    }
-    let (dx, dy, dz) = volume.voxel_spacing_mm;
-    volume.voxel_spacing_mm = (dx * mm_per_unit, dy * mm_per_unit, dz * mm_per_unit);
+    // ritk-nifti 0.12+ scales the affine and spacing by xyzt_units into millimetres.
     Ok(volume)
 }
 
-fn spatial_scale_to_mm(header: &NiftiDocumentHeader, path: &Path) -> KwaversResult<f64> {
+fn validate_spatial_units(header: &NiftiDocumentHeader, path: &Path) -> KwaversResult<()> {
     if header.spatial_forms == ritk_nifti::SpatialFormRelation::HandednessConflict {
         return Err(KwaversError::InvalidInput(
             "NIfTI sform and qform disagree about anatomical handedness".into(),
@@ -84,9 +74,7 @@ fn spatial_scale_to_mm(header: &NiftiDocumentHeader, path: &Path) -> KwaversResu
         )));
     }
     match header.xyzt_units & SPATIAL_UNIT_MASK {
-        1 => Ok(1_000.0), // metres
-        2 => Ok(1.0),     // millimetres
-        3 => Ok(0.001),   // micrometres
+        1..=3 => Ok(()), // metres, millimetres, or micrometres
         code => Err(KwaversError::InvalidInput(format!(
             "NIfTI '{}' has unspecified or unsupported spatial units (xyzt_units spatial code {code}); declare metres, millimetres, or micrometres",
             path.display()

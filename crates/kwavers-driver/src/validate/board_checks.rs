@@ -2,8 +2,8 @@
 
 pub use electra_board_field::validate::board_checks::ViaCensus;
 
-use aequitas_014::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
-use aequitas_014::systems::si::units::Millimeter;
+use aequitas::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
+use aequitas::systems::si::units::Millimeter;
 
 use crate::board::{Board, NetId};
 use crate::rules::DesignRules;
@@ -61,8 +61,8 @@ pub fn core_checks(
         TemperatureDifference::from_base(peak_rise_k),
         TemperatureDifference::from_base(dt_max_k),
         Length::from_unit::<Millimeter>(ampacity_margin_mm),
-        aequitas_014::systems::si::quantities::Dimensionless::from_base(copper_imbalance),
-        aequitas_014::systems::si::quantities::Dimensionless::from_base(copper_imbalance_max),
+        aequitas::systems::si::quantities::Dimensionless::from_base(copper_imbalance),
+        aequitas::systems::si::quantities::Dimensionless::from_base(copper_imbalance_max),
         via_adjacency,
         dangling,
     )

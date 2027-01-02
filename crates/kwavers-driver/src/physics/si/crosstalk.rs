@@ -1,6 +1,6 @@
 //! Crosstalk coupling and channel operating margin, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{ElectricPotential, Length};
+use aequitas::systems::si::quantities::{ElectricPotential, Length};
 
 /// Backward (near-end) crosstalk coupling coefficient between two parallel microstrips.
 #[must_use]
@@ -20,5 +20,5 @@ pub fn channel_operating_margin_db(signal_v: f64, noise_v: f64) -> f64 {
         ElectricPotential::from_base(noise_v),
     )
     .square_law_power()
-    .in_unit::<aequitas_014::systems::si::levels::Decibel>()
+    .in_unit::<aequitas::systems::si::levels::Decibel>()
 }

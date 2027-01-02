@@ -78,17 +78,17 @@ impl NeuralNetworkShader {
 
         let input_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Input"),
-            contents: bytemuck::cast_slice(input),
+            contents: eunomia::layout::cast_slice(input),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let weights_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Weights"),
-            contents: bytemuck::cast_slice(&weights_i32),
+            contents: eunomia::layout::cast_slice(&weights_i32),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let biases_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Biases"),
-            contents: bytemuck::cast_slice(&biases_i32),
+            contents: eunomia::layout::cast_slice(&biases_i32),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let output_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -99,7 +99,7 @@ impl NeuralNetworkShader {
         });
         let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Params"),
-            contents: bytemuck::bytes_of(&params),
+            contents: eunomia::layout::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -176,7 +176,7 @@ impl NeuralNetworkShader {
         let data = buffer_slice
             .get_mapped_range()
             .map_err(|error| crate::gpu::map_buffer_range_error("neural matrix readback", error))?;
-        let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+        let result: Vec<f32> = eunomia::layout::cast_slice(&data).to_vec();
         drop(data);
         staging_buf.unmap();
 

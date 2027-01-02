@@ -80,8 +80,12 @@ pub(super) fn acoustic_grid(
     // Body half-extent: origin is at cell ((n-1)/2, (n-1)/2).  Computed on
     // the REFINED grid so the body sub-region is sized in refined cells.
     let [body_half_x, body_half_y] = [nx_b, ny_b].map(|count| {
-        *centered_sample_position(count, count.saturating_sub(1) as f64, Length::from_base(dx))
-            .as_base()
+        *centered_sample_position(
+            count,
+            count.saturating_sub(1) as f64,
+            gaia_cartesian::AxisSpacing::from_length(Length::from_base(dx)),
+        )
+        .as_base()
     });
 
     // Padded half-extent: cover the larger of body / aperture, plus one
@@ -347,8 +351,12 @@ pub(super) fn passive_emission_grid(
             (hx.max(p.x_m.abs()), hy.max(p.y_m.abs()))
         });
     let [body_half_x, body_half_y] = [nx_b, ny_b].map(|count| {
-        *centered_sample_position(count, count.saturating_sub(1) as f64, Length::from_base(dx))
-            .as_base()
+        *centered_sample_position(
+            count,
+            count.saturating_sub(1) as f64,
+            gaia_cartesian::AxisSpacing::from_length(Length::from_base(dx)),
+        )
+        .as_base()
     });
     let lambda_water = SOUND_SPEED_WATER_SIM / max_line_hz;
     let margin = lambda_water + PML_CELLS as f64 * dx;

@@ -147,15 +147,38 @@ fn main() -> Result<()> {
         let mut optical_map = Array3::from_elem((nx, ny, nz), background);
 
         // Get wavelength-dependent absorption for blood
-        let arterial_mu_a = hemoglobin_absorption::<f64>(wavelength, arterial_hbo2, arterial_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
-        let venous_mu_a = hemoglobin_absorption::<f64>(wavelength, venous_hbo2, venous_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
-        let tumor_mu_a = hemoglobin_absorption::<f64>(wavelength, tumor_hbo2, tumor_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
+        use aequitas::systems::si::{
+            quantities::{Length, MolarConcentration},
+            units::{MolePerLiter, Nanometer},
+        };
+        let wavelength_qty = Length::from_unit::<Nanometer>(wavelength);
+        let arterial_mu_a = hemoglobin_absorption::<f64>(
+            wavelength_qty,
+            hyperion::coefficient::HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(arterial_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(arterial_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
+        let venous_mu_a = hemoglobin_absorption::<f64>(
+            wavelength_qty,
+            hyperion::coefficient::HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(venous_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(venous_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
+        let tumor_mu_a = hemoglobin_absorption::<f64>(
+            wavelength_qty,
+            hyperion::coefficient::HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(tumor_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(tumor_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
 
         // Insert structures into phantom
         for i in 0..nx {

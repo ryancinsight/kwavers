@@ -1,5 +1,5 @@
 //! Deterministic direct comparisons and an opt-in release scaling driver.
-use athena_core_complex::{
+use athena_core::{
     AbsoluteTolerance, Complex64 as C, ComplexGmresWorkspace, ComplexIdentity,
     ComplexLinearOperator, ConvergencePolicy, RelativeTolerance,
 };

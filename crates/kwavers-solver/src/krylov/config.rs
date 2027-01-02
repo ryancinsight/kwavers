@@ -69,12 +69,15 @@ pub(crate) fn policy(
     relative_tolerance: f64,
     max_iterations: usize,
 ) -> KwaversResult<ConvergencePolicy<f64>> {
-    ConvergencePolicy::new(absolute_tolerance, relative_tolerance, max_iterations).map_err(
-        |reason| {
-            KwaversError::Numerical(NumericalError::InvalidOperation(format!(
-                "invalid GMRES convergence policy (absolute {absolute_tolerance:.3e}, \
-                 relative {relative_tolerance:.3e}, budget {max_iterations}): {reason}"
-            )))
-        },
+    ConvergencePolicy::new(
+        athena_core::AbsoluteTolerance::from_residual_units(absolute_tolerance),
+        athena_core::RelativeTolerance::from_ratio(relative_tolerance),
+        max_iterations,
     )
+    .map_err(|reason| {
+        KwaversError::Numerical(NumericalError::InvalidOperation(format!(
+            "invalid GMRES convergence policy (absolute {absolute_tolerance:.3e}, \
+                 relative {relative_tolerance:.3e}, budget {max_iterations}): {reason}"
+        )))
+    })
 }

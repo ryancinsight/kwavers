@@ -125,11 +125,11 @@ fn legacy_initial_pressure_exposes_zero_copy_quantities() {
     };
     assert!(std::ptr::eq(
         result.pressure_quantity().into_base(),
-        &result.pressure
+        std::ptr::from_ref(&result.pressure)
     ));
     assert!(std::ptr::eq(
         result.fluence_quantity().into_base(),
-        &result.fluence
+        std::ptr::from_ref(&result.fluence)
     ));
     assert_eq!(result.max_pressure_quantity().into_base(), 15_000.0);
 }

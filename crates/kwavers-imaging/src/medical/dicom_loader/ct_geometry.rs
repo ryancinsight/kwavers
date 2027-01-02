@@ -1,7 +1,7 @@
 //! Geometry for classic single-frame CT. Work from the acquired planes, before
 //! the reader can replace an axial IOP with a rotation from the nominal tilt tag.
 use super::dicom_ritk::select_unique_series;
-use crate::medical::{native_image_to_volume, RitkVolume};
+use crate::medical::RitkVolume;
 use aequitas::systems::si::{quantities::Length, units::Millimeter};
 use coeus_core::SequentialBackend;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -275,19 +275,13 @@ fn read_stack(
 ) -> KwaversResult<(RitkVolume, Stack)> {
     let mut series = scan_dicom_files(paths).map_err(|e| invalid(&e.to_string()))?;
     let stack = qualify(&mut series, landmarks)?;
-    let mut raw = if stack.planes.is_empty() {
-        let (image, _) = load_dicom_from_series(series, &SequentialBackend)
-            .map_err(|e| invalid(&e.to_string()))?;
-        native_image_to_volume(&image)?
-    } else {
-        decode_acquired_frames(series, stack.affine)?
-    };
-    raw.affine = stack.affine;
+    let raw = decode_acquired_frames(series, stack.affine)?;
     Ok((raw, stack))
 }
 
-// Multi-plane RITK decoding regularizes unequal intervals. Decode each retained
-// frame once so the final geometry interpolation can use the measured depths.
+// Multi-plane RITK decoding (ritk-io 0.25+) both regularizes unequal intervals
+// and rectifies in-plane tilt. Decode each retained frame once so reslice_ct /
+// reslice_rpi_ct receives the exact acquired planes and stack.affine.
 fn decode_acquired_frames(
     mut series: ScannedDicomSeries,
     affine: [[f64; 4]; 4],

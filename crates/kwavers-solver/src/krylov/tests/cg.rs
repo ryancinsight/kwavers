@@ -37,7 +37,12 @@ fn slice_adapters_solve_a_symmetric_positive_definite_system() {
     });
     let right_hand_side = Array1::from_elem([dimension], 1.0);
     let mut solution = Array1::<f64>::zeros([dimension]);
-    let policy = ConvergencePolicy::new(0.0, 1e-12, dimension).expect("invariant: valid CG policy");
+    let policy = ConvergencePolicy::new(
+        athena_core::AbsoluteTolerance::from_residual_units(0.0),
+        athena_core::RelativeTolerance::from_ratio(1e-12),
+        dimension,
+    )
+    .expect("invariant: valid CG policy");
 
     let report = solve_cg(
         &operator,
@@ -83,7 +88,12 @@ fn cg_with_the_identity_operator_returns_the_right_hand_side() {
     });
     let right_hand_side = Array1::from_elem([dimension], 3.5);
     let mut solution = Array1::<f64>::zeros([dimension]);
-    let policy = ConvergencePolicy::new(0.0, 1e-12, 4).expect("invariant: valid CG policy");
+    let policy = ConvergencePolicy::new(
+        athena_core::AbsoluteTolerance::from_residual_units(0.0),
+        athena_core::RelativeTolerance::from_ratio(1e-12),
+        4,
+    )
+    .expect("invariant: valid CG policy");
 
     let report = solve_cg(
         &operator,
@@ -118,7 +128,12 @@ fn cg_truncates_on_non_positive_curvature_leaving_the_initial_guess() {
     });
     let right_hand_side = Array1::from_elem([dimension], 1.0);
     let mut solution = Array1::<f64>::zeros([dimension]);
-    let policy = ConvergencePolicy::new(0.0, 1e-6, 8).expect("invariant: valid CG policy");
+    let policy = ConvergencePolicy::new(
+        athena_core::AbsoluteTolerance::from_residual_units(0.0),
+        athena_core::RelativeTolerance::from_ratio(1e-6),
+        8,
+    )
+    .expect("invariant: valid CG policy");
 
     let report = solve_cg(
         &operator,

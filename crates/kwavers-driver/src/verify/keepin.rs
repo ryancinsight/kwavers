@@ -1,6 +1,6 @@
 //! Keep-in — component-to-board-edge and copper-to-board-edge fit, delegating to [`mod@electra_board::verify::keepin`].
 
-use aequitas_014::systems::si::units::Millimeter;
+use aequitas::systems::si::units::Millimeter;
 
 use crate::board::Board;
 use crate::geom::Nm;

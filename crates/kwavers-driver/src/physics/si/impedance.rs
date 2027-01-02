@@ -1,6 +1,6 @@
 //! Controlled-impedance characteristic values, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{Dimensionless, ElectricalImpedance, Length};
+use aequitas::systems::si::quantities::{Dimensionless, ElectricalImpedance, Length};
 
 /// Effective relative permittivity of a microstrip of width `w` over height `h` in dielectric `er`.
 #[must_use]
@@ -69,5 +69,5 @@ pub fn return_loss_db(z_driver: f64, z_line: f64) -> f64 {
         ElectricalImpedance::from_base(z_line),
     )
     .square_law_power()
-    .in_unit::<aequitas_014::systems::si::levels::Decibel>()
+    .in_unit::<aequitas::systems::si::levels::Decibel>()
 }

@@ -1,7 +1,7 @@
 //! The [`CoOptResult`] returned by the co-optimization loop, delegating gating predicates to
 //! [`electra_board_field::pipeline::CoOptResult`].
 
-use aequitas_014::systems::si::quantities::Power;
+use aequitas::systems::si::quantities::Power;
 use electra_board_field::pipeline::role_footprint_dissipation;
 
 use crate::place::component::Component;

@@ -40,12 +40,12 @@ impl NeuralNetworkShader {
         });
         let output_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Activation IO"),
-            contents: bytemuck::cast_slice(input),
+            contents: eunomia::layout::cast_slice(input),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         });
         let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("NN Act Params"),
-            contents: bytemuck::bytes_of(&params),
+            contents: eunomia::layout::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let staging_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -121,7 +121,7 @@ impl NeuralNetworkShader {
         let data = buffer_slice.get_mapped_range().map_err(|error| {
             crate::gpu::map_buffer_range_error("neural activation readback", error)
         })?;
-        let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
+        let result: Vec<f32> = eunomia::layout::cast_slice(&data).to_vec();
         drop(data);
         staging_buf.unmap();
 

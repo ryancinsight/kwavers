@@ -38,7 +38,7 @@ jobs:
           cargo test --release --locked -p kwavers-transducer --lib apodization
           examples=crates/kwavers-math/examples
           mkdir -p "$examples/base"
-          git show "$BASE:crates/kwavers-math/src/apodization.rs" > "$examples/base/apodization.rs"
+          git show "$BASE:crates/kwavers-math/src/apodization.rs" | sed 's/use leto_special::/use leto_ops::/' > "$examples/base/apodization.rs"
           cp scripts/apodization_budget.rs "$examples/"
           cargo build --release --locked -p kwavers-math --example apodization_budget
           target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -er .target_directory)"
