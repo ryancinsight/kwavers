@@ -9,7 +9,7 @@
 //! neighbouring bubble j is:
 //!
 //! ```text
-//! p_ij = − ρ_L [ R_i² R̈_i + 2 R_i Ṙ_i² ] / d_ij
+//! p_ij = ρ_L [ R_i² R̈_i + 2 R_i Ṙ_i² ] / d_ij
 //! ```
 //!
 //! The total effective driving pressure is:

@@ -24,7 +24,7 @@ kwavers-mesh = { path = "../kwavers-mesh", version = "8.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "8.0.0" }
 kwavers-field = { path = "../kwavers-field", version = "7.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "7.0.0" }
-kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "10.0.0" }
+kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "11.0.0" }
 kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "10.0.0" }
 leto = { workspace = true }
 # Concrete GPU backend (the GPU-PSTD adapter routes through it). Optional —

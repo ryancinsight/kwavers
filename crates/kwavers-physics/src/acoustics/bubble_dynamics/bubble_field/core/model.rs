@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use kwavers_receiver::SensorTraces;
+
 use crate::acoustics::bubble_dynamics::bubble_state::{BubbleParameters, BubbleState};
 use crate::acoustics::bubble_dynamics::keller_miksis::{KellerHerringModel, KellerMiksisModel};
 
@@ -50,10 +52,19 @@ pub struct BubbleField {
     pub rho_liquid: f64,
     /// R/d threshold below which coupling contribution is skipped.
     pub coupling_threshold: f64,
-    /// Time history for selected bubbles.
+    /// Simulation time of every recorded step.
     pub time_history: Vec<f64>,
-    pub radius_history: Vec<Vec<f64>>,
-    pub temperature_history: Vec<Vec<f64>>,
+    /// Grid positions of the tracked bubbles, in ascending order: column `s`
+    /// of [`Self::radius_history`] and [`Self::temperature_history`] belongs
+    /// to `history_positions[s]`.
+    ///
+    /// Fixed at the first recorded step. A bubble added later is not tracked,
+    /// and a tracked position whose bubble was removed records `NaN`.
+    pub history_positions: Vec<(usize, usize, usize)>,
+    /// Time-major radius traces \[m\], one column per tracked bubble.
+    pub radius_history: SensorTraces,
+    /// Time-major temperature traces \[K\], one column per tracked bubble.
+    pub temperature_history: SensorTraces,
 }
 
 impl BubbleField {
@@ -129,8 +140,9 @@ impl BubbleField {
             rho_liquid: DEFAULT_RHO_LIQUID,
             coupling_threshold: DEFAULT_COUPLING_THRESHOLD,
             time_history: Vec::new(),
-            radius_history: Vec::new(),
-            temperature_history: Vec::new(),
+            history_positions: Vec::new(),
+            radius_history: SensorTraces::new(0),
+            temperature_history: SensorTraces::new(0),
         }
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-physics"
-version = "10.0.0"
+version = "11.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -58,6 +58,11 @@ tracing-subscriber = { workspace = true }
 mnemosyne = { workspace = true }
 # Rejection assertions shared across the workspace's test modules.
 kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+criterion = "0.4"
+
+[[bench]]
+name = "bubble_field_update"
+harness = false
 
 [lints]
 workspace = true
