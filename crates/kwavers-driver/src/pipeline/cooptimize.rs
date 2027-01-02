@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use aequitas_014::systems::si::quantities::Power;
+use aequitas::systems::si::quantities::Power;
 use electra_board_field::pipeline::{
     cooptimize_min_area_with, cooptimize_min_layers_with, cooptimize_with,
     role_footprint_dissipation, CoOptHooks,

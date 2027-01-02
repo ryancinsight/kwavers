@@ -19,7 +19,7 @@
 //!   `k² = 1 − (f_s/f_p)²` that drives the matching-network bandwidth ratio.
 //!
 //! The scalar entry points adapt the typed Electra BVD implementation.
-use aequitas_014::systems::si::quantities::{Capacitance, Inductance};
+use aequitas::systems::si::quantities::{Capacitance, Inductance};
 use electra_ac::piezo::{bvd_anti_resonance, bvd_series_resonance};
 
 /// Acoustic wavelength (m) for a medium speed (m/s) and frequency (Hz).

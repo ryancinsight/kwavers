@@ -2,8 +2,8 @@
 //! thermal ceiling, the chip-passive power rating lookup and its board-wide overload check, and the
 //! hot-Rds_on efficiency derating that couples the thermal field back into the electrical model.
 
-use aequitas_014::systems::si::quantities::TemperatureDifference;
-use aequitas_014::systems::si::units::Kelvin;
+use aequitas::systems::si::quantities::TemperatureDifference;
+use aequitas::systems::si::units::Kelvin;
 
 use super::pulser::{pulser_dissipation, PulserOp};
 use super::reactive::driver_efficiency;

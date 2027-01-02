@@ -207,12 +207,12 @@ fn propagate_beam_step(
     step: &KwaversBeamStep,
     budget: &EnergyBudgetReport,
 ) -> Result<BeamPropagationScalars, String> {
-    use aequitas_014::systems::si::quantities::{Frequency, Intensity, Length, Pressure};
-    use aequitas_014::systems::si::units::{
+    use aequitas::systems::si::quantities::{Frequency, Intensity, Length, Pressure};
+    use aequitas::systems::si::units::{
         Hertz, Megahertz, Megapascal, Meter, Millimeter, Pascal, SquareCentimeter, Watt,
         WattPerSquareMeter,
     };
-    use aequitas_014::unit::Quotient;
+    use aequitas::unit::Quotient;
 
     let focal_pressure_pa = estimate_focal_pressure_pa(budget, step.lanes);
     // Average over the sinusoidal pulse itself. Its on-window duty is one.
@@ -371,12 +371,10 @@ pub fn validate_against_budget(
     // 4. Physics checks against article-grade AND safety limits, then the pulser-edge rows: the
     //    edge-settling check and the current-limited flag (#1920).
     let report = BeamReport::metrics(
-        aequitas_014::systems::si::quantities::Pressure::from_base(propagated.focal_pressure_pa),
-        aequitas_014::systems::si::quantities::Dimensionless::from_base(
-            propagated.mechanical_index,
-        ),
+        aequitas::systems::si::quantities::Pressure::from_base(propagated.focal_pressure_pa),
+        aequitas::systems::si::quantities::Dimensionless::from_base(propagated.mechanical_index),
         propagated.grating_lobe_free,
-        aequitas_014::systems::si::quantities::Power::from_base(min_resistor_margin_w),
+        aequitas::systems::si::quantities::Power::from_base(min_resistor_margin_w),
     )
     .with_edges(pulser_edge_checks(budget));
 

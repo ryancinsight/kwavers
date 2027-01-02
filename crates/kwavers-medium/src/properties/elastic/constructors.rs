@@ -1,7 +1,10 @@
 use super::ElasticPropertyData;
-use aequitas::systems::si::quantities::{Dimensionless, MassDensity, Pressure, Velocity};
+use aequitas::systems::si::quantities::{Dimensionless, ElasticModulus, MassDensity, Velocity};
 use kwavers_core::constants::acoustic_parameters::BONE_DENSITY;
-use proteus::elastic::IsotropicModuli;
+use proteus::elastic::{
+    CompressionalWaveSpeed, IsotropicModuli, LameLambda, PoissonsRatio, ShearModulus,
+    ShearWaveSpeed, YoungsModulus,
+};
 
 impl ElasticPropertyData {
     /// Construct from Lamé parameters with validation.
@@ -20,7 +23,11 @@ impl ElasticPropertyData {
         if density <= 0.0 {
             return Err(format!("Density must be positive, got {}", density));
         }
-        IsotropicModuli::<f64>::from_lame(Pressure::from_base(lambda), Pressure::from_base(mu))
+        let lame_lambda = LameLambda::new(ElasticModulus::from_base(lambda))
+            .map_err(|e| format!("Invalid Lamé moduli: {e}"))?;
+        let shear_modulus = ShearModulus::new(ElasticModulus::from_base(mu))
+            .map_err(|e| format!("Invalid Lamé moduli: {e}"))?;
+        IsotropicModuli::<f64>::from_lame(lame_lambda, shear_modulus)
             .map_err(|e| format!("Invalid Lamé moduli: {e}"))?;
         Ok(Self {
             density,
@@ -58,11 +65,12 @@ impl ElasticPropertyData {
         if density <= 0.0 {
             return Err(format!("Density must be positive, got {}", density));
         }
-        let moduli = IsotropicModuli::<f64>::from_young_poisson(
-            Pressure::from_base(youngs_modulus),
-            Dimensionless::from_base(poisson_ratio),
-        )
-        .map_err(|e| format!("Invalid engineering parameters: {e}"))?;
+        let young = YoungsModulus::new(ElasticModulus::from_base(youngs_modulus))
+            .map_err(|e| format!("Invalid engineering parameters: {e}"))?;
+        let nu = PoissonsRatio::new(Dimensionless::from_base(poisson_ratio))
+            .map_err(|e| format!("Invalid engineering parameters: {e}"))?;
+        let moduli = IsotropicModuli::<f64>::from_young_poisson(young, nu)
+            .map_err(|e| format!("Invalid engineering parameters: {e}"))?;
         let lambda = *moduli.lame_lambda().as_base();
         let mu = *moduli.shear_modulus().as_base();
         Ok(Self {
@@ -116,12 +124,13 @@ impl ElasticPropertyData {
                 s_speed, p_speed
             ));
         }
-        let moduli = IsotropicModuli::<f64>::from_wave_speeds(
-            Velocity::from_base(p_speed),
-            Velocity::from_base(s_speed),
-            MassDensity::from_base(density),
-        )
-        .map_err(|e| format!("Invalid wave speeds: {e}"))?;
+        let cp = CompressionalWaveSpeed::new(Velocity::from_base(p_speed))
+            .map_err(|e| format!("Invalid wave speeds: {e}"))?;
+        let cs = ShearWaveSpeed::new(Velocity::from_base(s_speed))
+            .map_err(|e| format!("Invalid wave speeds: {e}"))?;
+        let moduli =
+            IsotropicModuli::<f64>::from_wave_speeds(cp, cs, MassDensity::from_base(density))
+                .map_err(|e| format!("Invalid wave speeds: {e}"))?;
         let lambda = *moduli.lame_lambda().as_base();
         let mu = *moduli.shear_modulus().as_base();
         Ok(Self {

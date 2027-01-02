@@ -1,6 +1,6 @@
 //! Propagation-delay / length-matching / risetime-degradation kernels, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{Dimensionless, Frequency, Length};
+use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length};
 
 /// Microstrip propagation delay (s/m): `√εeff / c`.
 #[must_use]

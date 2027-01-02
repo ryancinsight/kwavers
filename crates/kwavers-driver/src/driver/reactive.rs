@@ -2,7 +2,7 @@
 //! tuning inductor would recover, the damping-resistor ↔ ringdown-Q relationship, the
 //! electrical→acoustic efficiency, and the LC turn-off ringing overshoot.
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, Dimensionless, ElectricCurrent, ElectricPotential, ElectricalImpedance, Frequency,
     Inductance, Power,
 };

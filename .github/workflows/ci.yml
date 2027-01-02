@@ -602,52 +602,6 @@ jobs:
       if: always()
       run: sccache --show-stats
 
-  cuda-runtime-build:
-    needs: changes
-    # Pushes to main, the schedule, and manual dispatch only: the container
-    # pull plus apt plus provider compile measured 8.1m (run 37653456632),
-    # which alone exceeds the pull-request budget. The default graph is proved
-    # per pull request by the `clippy` and `lib-tests` jobs.
-    if: ${{ github.event_name != 'pull_request' && needs.changes.outputs.code == 'true' }}
-    name: CUDA Runtime Build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: nvidia/cuda:13.2.0-devel-ubuntu22.04
-
-    steps:
-    - name: Install container prerequisites
-      run: |
-        timeout --foreground --kill-after=30s 8m apt-get \
-          -o Acquire::Retries=3 \
-          -o Acquire::http::Timeout=20 \
-          -o Acquire::https::Timeout=20 \
-          update
-        DEBIAN_FRONTEND=noninteractive timeout --foreground --kill-after=30s 8m apt-get \
-          -o Acquire::Retries=3 \
-          -o Acquire::http::Timeout=20 \
-          -o Acquire::https::Timeout=20 \
-          install -y \
-          build-essential \
-          clang \
-          curl \
-          git \
-          libclang-dev \
-          libfontconfig1-dev \
-          libssl-dev \
-          pkg-config
-
-    - name: Checkout repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-      with:
-        toolchain: 1.97.0
-
-    - name: Compile CUDA runtime provider
-      run: cargo build --locked -p kwavers --no-default-features --features cuda-runtime
-
   # The install action drops the Ubuntu mirrors that do not answer. Proven
   # here against an unroutable address (TEST-NET-1, RFC 5737) rather than a
   # real outage; runs on drafts too, because a change to the action is
@@ -1512,7 +1466,6 @@ jobs:
       - integration-runner-windows
       - architecture-checks
       - clippy
-      - cuda-runtime-build
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

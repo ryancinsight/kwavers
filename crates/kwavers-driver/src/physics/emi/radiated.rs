@@ -1,6 +1,6 @@
 //! First-order radiated-EMI estimate, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{Area, ElectricCurrent, Frequency, Length};
+use aequitas::systems::si::quantities::{Area, ElectricCurrent, Frequency, Length};
 
 /// First-order radiated EMI estimate (dBµV/m) at test distance `r_m`.
 #[must_use]
@@ -12,5 +12,5 @@ pub fn radiated_emi_dbuv_m(f_hz: f64, loop_area_mm2: f64, i_pk_a: f64, r_m: f64)
         Length::from_base(r_m),
     )
     .square_law_power()
-    .in_unit::<aequitas_014::systems::si::levels::Decibel>()
+    .in_unit::<aequitas::systems::si::levels::Decibel>()
 }

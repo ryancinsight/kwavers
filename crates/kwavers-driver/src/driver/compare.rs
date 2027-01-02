@@ -2,8 +2,8 @@
 //! pulser ICs through the loss model and report each one's device heat, efficiency, thermal duty
 //! headroom and matching-tank parameters so the design can pick a part.
 
-use aequitas_014::systems::si::quantities::TemperatureDifference;
-use aequitas_014::systems::si::units::Kelvin;
+use aequitas::systems::si::quantities::TemperatureDifference;
+use aequitas::systems::si::units::Kelvin;
 
 use super::pulser::{pulser_dissipation, OutputStage, PulserOp};
 use super::rating::max_safe_duty;

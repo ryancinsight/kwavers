@@ -80,12 +80,12 @@ impl AcousticSimulator for InCrateAcousticSim {
         if !focal_pressure_pa.is_finite() {
             return Err(ExperimentError::NonFiniteTransient { step: 0, t_s: 0.0 }.into());
         }
-        use aequitas_014::systems::si::quantities::{Frequency, Intensity, Length, Pressure};
-        use aequitas_014::systems::si::units::{
+        use aequitas::systems::si::quantities::{Frequency, Intensity, Length, Pressure};
+        use aequitas::systems::si::units::{
             Hertz, Megahertz, Megapascal, Meter, Millimeter, Pascal, SquareCentimeter, Watt,
             WattPerSquareMeter,
         };
-        use aequitas_014::unit::Quotient;
+        use aequitas::unit::Quotient;
 
         // Average over the sinusoidal pulse itself. Its on-window duty is one.
         let isppa_w_cm2 = Intensity::from_unit::<WattPerSquareMeter>(isppa_w_per_m2(

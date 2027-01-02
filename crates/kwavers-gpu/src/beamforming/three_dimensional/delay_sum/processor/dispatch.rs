@@ -65,7 +65,7 @@ impl<'a> DelaySumGPU<'a> {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("RF Data Buffer"),
-                contents: bytemuck::cast_slice(rf_data_flat),
+                contents: eunomia::layout::cast_slice(rf_data_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
@@ -78,7 +78,7 @@ impl<'a> DelaySumGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Apodization Weights Buffer"),
-                    contents: bytemuck::cast_slice(apodization_flat),
+                    contents: eunomia::layout::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -87,7 +87,7 @@ impl<'a> DelaySumGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Element Positions Buffer"),
-                    contents: bytemuck::cast_slice(&element_positions),
+                    contents: eunomia::layout::cast_slice(&element_positions),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -104,7 +104,7 @@ impl<'a> DelaySumGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Steering Directions Buffer"),
-                    contents: bytemuck::cast_slice(&steering_dirs),
+                    contents: eunomia::layout::cast_slice(&steering_dirs),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -143,7 +143,7 @@ impl<'a> DelaySumGPU<'a> {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Parameters Buffer"),
-                contents: bytemuck::bytes_of(&params),
+                contents: eunomia::layout::bytes_of(&params),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
 
@@ -277,7 +277,7 @@ impl<'a> DelaySumGPU<'a> {
             let data = buffer_slice
                 .get_mapped_range()
                 .map_err(|error| crate::gpu::map_buffer_range_error("delay-sum readback", error))?;
-            let result_f32: &[f32] = bytemuck::cast_slice(&data);
+            let result_f32: &[f32] = eunomia::layout::cast_slice(&data);
             Array3::from_shape_fn([vol_x, vol_y, vol_z], |[x, y, z]| {
                 result_f32[x + y * vol_x + z * vol_x * vol_y]
             })

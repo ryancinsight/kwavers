@@ -16,6 +16,7 @@
 //! - Khuri-Yakub, B. T., & Oralkan, Ö. (2011). "CMUTs for medical imaging." *J.
 //!   Micromech. Microeng.*, 21(5).
 
+use aequitas::systems::si::quantities as si;
 use aequitas::systems::si::quantities::{
     Area, Capacitance, DampingCoefficient, Dimensionless, DynamicViscosity, ElectricPotential,
     Frequency, Length, MassDensity, Power, Pressure, ReciprocalLength, SpringStiffness, Velocity,
@@ -24,7 +25,6 @@ use aequitas::systems::si::units::{
     Hertz, KilogramPerCubicMeter, KilogramPerSecond, Meter, MeterPerSecond, Pascal, PascalSecond,
     SquareMeter, Volt,
 };
-use aequitas_014::systems::si::quantities as si;
 use core::f64::consts::{PI, TAU};
 use electra_ac::mems::{CmutCell as ElectricalCell, CmutError, CmutOperatingPoint, CmutSpec};
 
@@ -148,34 +148,31 @@ impl CmutCell {
         let mass = plate::modal_mass(self.density, self.thickness, self.radius);
         let stiffness = plate::modal_stiffness(self.vacuum_resonance(), mass);
         ElectricalCell::new(CmutSpec {
-            area: si::Area::from_base(self.area().into_base()),
-            radius: si::Length::from_base(self.radius.into_base()),
-            cavity_gap: si::Length::from_base(self.gap.into_base()),
+            area: self.area(),
+            radius: self.radius,
+            cavity_gap: self.gap,
             insulator_thickness: si::Length::from_base(0.),
             insulator_rel_permittivity: si::Dimensionless::from_base(1.),
             membrane_thickness: si::Length::from_base(0.),
             membrane_rel_permittivity: si::Dimensionless::from_base(1.),
-            linear_stiffness: si::SpringStiffness::from_base(stiffness.into_base()),
+            linear_stiffness: stiffness,
             cubic_stiffness_n_per_m3: 0.,
-            effective_mass: si::Mass::from_base(mass.into_base()),
+            effective_mass: mass,
             mechanical_damping: si::DampingCoefficient::from_base(0.),
         })
     }
 
     fn bias_point(&self, voltage: ElectricPotential) -> Option<CmutOperatingPoint> {
-        self.electrical_port()
-            .ok()?
-            .operating_point(si::ElectricPotential::from_base(voltage.into_base()))
-            .ok()
+        self.electrical_port().ok()?.operating_point(voltage).ok()
     }
 
     /// Electrostatic **collapse (pull-in) voltage** `V_c = √(8 k g₀³/(27 ε₀ A))` \`V`.
     #[must_use]
     pub fn collapse_voltage(&self) -> ElectricPotential {
-        ElectricPotential::from_base(
-            self.electrical_port()
-                .map_or(f64::NAN, |cell| cell.pull_in().0.into_base()),
-        )
+        self.electrical_port()
+            .map_or(ElectricPotential::from_base(f64::NAN), |cell| {
+                cell.pull_in().0
+            })
     }
 
     /// Bias-dependent electromechanical coupling `k² = (V_dc/V_c)²`, capped at
@@ -221,7 +218,7 @@ impl CmutCell {
     #[must_use]
     pub fn biased_gap(&self, bias_voltage: ElectricPotential) -> Option<Length> {
         let point = self.bias_point(bias_voltage)?;
-        Some(self.gap - Length::from_base(point.static_displacement.into_base()))
+        Some(self.gap - point.static_displacement)
     }
 
     /// Biased small-signal capacitance `C(V) = ε₀ A /(g₀(1−u)) = C₀/(1−u)` \[F].
@@ -229,9 +226,7 @@ impl CmutCell {
     #[must_use]
     pub fn biased_capacitance(&self, bias_voltage: ElectricPotential) -> Option<Capacitance> {
         let point = self.bias_point(bias_voltage)?;
-        Some(Capacitance::from_base(
-            point.clamped_capacitance.into_base(),
-        ))
+        Some(point.clamped_capacitance)
     }
 
     /// **Spring-softened** resonance under DC bias \`Hz`: the electrostatic force
@@ -248,9 +243,7 @@ impl CmutCell {
         density_fluid: MassDensity,
     ) -> Option<Frequency> {
         let port = self.electrical_port().ok()?;
-        let point = port
-            .operating_point(si::ElectricPotential::from_base(bias_voltage.into_base()))
-            .ok()?;
+        let point = port.operating_point(bias_voltage).ok()?;
         let ratio = point.effective_stiffness / port.spec().linear_stiffness;
         Some(self.immersion_resonance(density_fluid) * ratio.into_base().sqrt())
     }

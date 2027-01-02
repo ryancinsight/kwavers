@@ -4,7 +4,7 @@
 //! and consumes outgoing pressure only after convergence. Positive velocity
 //! points into the fluid. Do not add a second radiation load at the same face.
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Acceleration, AcousticImpedance, Area, Force, Pressure, Time, Velocity,
 };
 use electra_circuit::{
@@ -157,7 +157,7 @@ impl AcousticLoadChannel for AcousticBoundary<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aequitas_014::systems::si::quantities::{
+    use aequitas::systems::si::quantities::{
         AngularFrequency, Capacitance, Dimensionless, ElectricPotential, Mass,
     };
     use electra_ac::piezo::ForceFactor;

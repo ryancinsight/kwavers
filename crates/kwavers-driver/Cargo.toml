@@ -4,7 +4,7 @@
 
 [package]
 name = "kwavers-driver"
-version = "0.10.0"
+version = "0.11.0"
 publish = true
 edition = "2021"
 rust-version = "1.97"
@@ -21,19 +21,17 @@ electra-schematic = "0.9.24"
 electra-ac = "0.17.0"
 electra-circuit = "0.21.0"
 electra-network = "0.12.2"
-# The optional transducer API still exchanges Aequitas 0.5 quantities.
-aequitas = { workspace = true, optional = true }
-aequitas_014 = { package = "aequitas", version = "0.14.6", default-features = false, features = ["std", "serde"] }
+aequitas = { workspace = true }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 thiserror = "1"
 serde_json = { workspace = true, optional = true }
-kwavers-transducer = { path = "../kwavers-transducer", optional = true, version = ">=6.0.0, <9.0.0" }
+kwavers-transducer = { path = "../kwavers-transducer", optional = true, version = "9.0.0" }
 
 [features]
 default = ["io"]
 io = ["dep:serde_json"]
-kwavers = ["dep:kwavers-transducer", "dep:aequitas"]
+kwavers = ["dep:kwavers-transducer"]
 
 [lib]
 name = "kwavers_driver"

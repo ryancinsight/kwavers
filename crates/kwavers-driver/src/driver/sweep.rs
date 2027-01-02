@@ -2,8 +2,8 @@
 //! duty headroom and matching-tank parameters across an operating-frequency range and pick the
 //! lowest-loss point.
 
-use aequitas_014::systems::si::quantities::{Frequency, TemperatureDifference};
-use aequitas_014::systems::si::units::Kelvin;
+use aequitas::systems::si::quantities::{Frequency, TemperatureDifference};
+use aequitas::systems::si::units::Kelvin;
 use electra_circuit::ultrasound::{PulserDissipation, UltrasoundError};
 
 use super::pulser::{pulser_dissipation, OutputStage, PulserOp};

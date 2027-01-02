@@ -12,7 +12,7 @@ pub mod dfm;
 pub mod driver;
 /// Shared typed electrical, receiver, detector and matching APIs for driver clients.
 pub mod electrical {
-    pub use aequitas_014::systems::si::quantities;
+    pub use aequitas::systems::si::quantities;
     pub use electra_ac::{matching, piezo, Complex64, PortImpedance};
     pub use electra_circuit::{detectors, receiver, ultrasound};
 }

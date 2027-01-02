@@ -1,7 +1,7 @@
 //! Coupling between the catalog pulser estimate and the Electra matching controller.
 
 use super::PulserOp;
-use aequitas_014::systems::si::quantities::{Power, Time};
+use aequitas::systems::si::quantities::{Power, Time};
 use electra_ac::matching::{
     control::{Action, Controller, Corner},
     MatchError,

@@ -19,7 +19,7 @@
 //! are told apart (#1909).
 
 use crate::driver::VoltageRange;
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, ElectricPotential, ElectricalImpedance, Frequency, Time,
 };
 use electra_circuit::ultrasound::{Decibel, TrSwitch, VoltageRange as Rails};

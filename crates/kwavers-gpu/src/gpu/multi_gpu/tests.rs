@@ -16,7 +16,6 @@ fn multi_gpu_context_is_provider_generic() {
     assert_multi_gpu_context_accepts_provider::<hephaestus_wgpu::WgpuDevice>();
 }
 
-#[cfg(feature = "cuda-provider")]
 #[test]
 fn multi_gpu_context_accepts_cuda_provider() {
     assert_multi_gpu_context_accepts_provider::<hephaestus_cuda::CudaDevice>();

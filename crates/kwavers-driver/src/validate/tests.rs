@@ -48,7 +48,7 @@ fn via(net: crate::board::NetId, x: f64, y: f64, kind: ViaKind, filled: bool) ->
 
 #[test]
 fn check_directions_and_margins() {
-    use aequitas_014::systems::si::{
+    use aequitas::systems::si::{
         quantities::{Length, TemperatureDifference as Rise},
         units::Millimeter,
     };

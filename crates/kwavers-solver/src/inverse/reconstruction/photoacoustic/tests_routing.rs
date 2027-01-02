@@ -54,7 +54,7 @@ fn assert_close(actual: &Array3<f64>, expected: &Array3<f64>) {
     assert_eq!(actual.shape(), expected.shape());
     for (&a, &b) in actual.iter().zip(expected.iter()) {
         assert!(a.is_finite() && b.is_finite());
-        assert!((a - b).abs() <= 1e-12 * b.abs().max(1.0), "{a} versus {b}");
+        eunomia::assert_close!(a, b, eunomia::Tol::Abs(1e-12 * b.abs().max(1.0)));
     }
 }
 

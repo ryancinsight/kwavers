@@ -3,7 +3,7 @@
 //! Board-space coordinates stay in [`Nm`] (exact integer nanometres shared with
 //! `electra_board`, matching KiCad's internal representation so design-rule
 //! clearances are exact). Continuous physical quantities re-export
-//! `aequitas_014::systems::si::quantities` directly rather than maintaining a second
+//! `aequitas::systems::si::quantities` directly rather than maintaining a second
 //! unit wrapper in this crate (#1817).
 //!
 //! # Slice layout
@@ -17,7 +17,7 @@ mod length;
 #[cfg(test)]
 mod tests;
 
-pub use aequitas_014::systems::si::quantities::{
+pub use aequitas::systems::si::quantities::{
     AcousticImpedance, Capacitance, ElectricCharge, ElectricCurrent, ElectricPotential,
     ElectricalImpedance, Frequency, Inductance, Intensity, Power, TemperatureDifference,
     ThermodynamicTemperature,

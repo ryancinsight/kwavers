@@ -4,7 +4,7 @@
 use super::tests::{bipolar, unipolar};
 use super::*;
 use crate::{LevelChoice, SwitchingScheme, VoltageDerating, VoltageRange};
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 fn volts(v: f64) -> ElectricPotential {
     ElectricPotential::from_base(v)

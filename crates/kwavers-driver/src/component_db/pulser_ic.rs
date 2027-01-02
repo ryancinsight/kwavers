@@ -4,7 +4,7 @@
 //! area). All fields are `&'static str` / scalar / `&'static [_]`, so `PulserIc` is fully
 //! const-constructible — the catalog table is a compile-time `static`.
 
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 use crate::driver::{
     select_scheme, LevelChoice, OutputStage, PulserOp, SwitchingScheme, VoltageDerating,

@@ -28,7 +28,7 @@
 //! Value-semantic unit tests against hand-computed references.
 
 use crate::driver::SwitchingScheme;
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, Dimensionless, ElectricPotential, Frequency, Power,
 };
 use electra_circuit::ultrasound as tx;

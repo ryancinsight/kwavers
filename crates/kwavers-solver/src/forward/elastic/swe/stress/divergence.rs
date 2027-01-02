@@ -82,8 +82,12 @@ pub(crate) enum Lame<'a> {
 
 /// Fourth-order central first derivatives on the grid's spacing.
 pub(super) fn derivatives(grid: &Grid) -> FiniteDifference3D<f64> {
-    FiniteDifference3D::central_fourth_order(grid.dx, grid.dy, grid.dz)
-        .expect("invariant: a grid has positive spacing")
+    FiniteDifference3D::central_fourth_order(leto_ops::application::diff::Spacing3::new(
+        aequitas::systems::si::quantities::Length::from_base(grid.dx),
+        aequitas::systems::si::quantities::Length::from_base(grid.dy),
+        aequitas::systems::si::quantities::Length::from_base(grid.dz),
+    ))
+    .expect("invariant: a grid has positive spacing")
 }
 
 /// `out = ∂field/∂axis`.

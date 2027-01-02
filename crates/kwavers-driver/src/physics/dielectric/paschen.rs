@@ -1,10 +1,10 @@
 //! Paschen gas-breakdown physics for air, delegating to [`electra_board_field::dielectric`].
 
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 // One Torr is exactly 1/760 of the standard atmosphere.
 fn torr_cm() -> electra_board_field::dielectric::PressureDistance {
-    use aequitas_014::systems::si::{
+    use aequitas::systems::si::{
         constants::STANDARD_ATMOSPHERIC_PRESSURE, quantities::Length, units::Centimeter,
     };
     (STANDARD_ATMOSPHERIC_PRESSURE / 760.) * Length::from_unit::<Centimeter>(1.)

@@ -9,7 +9,6 @@
 use crate::backend::provider::map_hephaestus_error;
 use hephaestus_core::{ComputeDevice, ComputeDeviceAcquisition};
 pub use hephaestus_core::{DeviceFeature, DeviceLimits, DevicePreference};
-#[cfg(feature = "cuda-provider")]
 use hephaestus_cuda::CudaDevice;
 use hephaestus_wgpu::WgpuDevice;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -90,6 +89,8 @@ impl GpuDeviceProvider for WgpuDevice {
             max_storage_buffers_per_shader_stage: base.max_storage_buffers_per_shader_stage,
             max_buffers_and_acceleration_structures_per_shader_stage: base
                 .max_buffers_and_acceleration_structures_per_shader_stage,
+            max_storage_buffer_binding_size: base.max_storage_buffer_binding_size,
+            max_uniform_buffer_binding_size: base.max_uniform_buffer_binding_size,
             max_immediate_size: 0,
         }
     }
@@ -116,7 +117,6 @@ impl GpuDeviceProvider for WgpuDevice {
     }
 }
 
-#[cfg(feature = "cuda-provider")]
 impl GpuDeviceProvider for CudaDevice {
     fn provider_kind() -> GpuProvider {
         GpuProvider::Cuda
@@ -141,6 +141,8 @@ impl GpuDeviceProvider for CudaDevice {
             max_compute_workgroup_storage_size: base.max_compute_workgroup_storage_size,
             max_storage_buffers_per_shader_stage: None,
             max_buffers_and_acceleration_structures_per_shader_stage: None,
+            max_storage_buffer_binding_size: None,
+            max_uniform_buffer_binding_size: None,
             max_immediate_size: 0,
         }
     }
@@ -238,7 +240,7 @@ where
     /// Construct a device wrapper from an already-acquired provider.
     #[must_use]
     pub fn from_provider(provider: P) -> Self {
-        let info = provider.device_info();
+        let info = GpuDeviceProvider::device_info(&provider);
         let limits = provider.device_limits();
         Self {
             provider,
@@ -307,6 +309,8 @@ pub(crate) const fn minimal_compute_limits() -> DeviceLimits {
         max_compute_workgroup_storage_size: 16 * 1024,
         max_storage_buffers_per_shader_stage: Some(8),
         max_buffers_and_acceleration_structures_per_shader_stage: Some(8),
+        max_storage_buffer_binding_size: Some(128 * 1024 * 1024),
+        max_uniform_buffer_binding_size: Some(64 * 1024),
         max_immediate_size: 0,
     }
 }
@@ -334,7 +338,7 @@ mod provider_capability_tests {
     }
 }
 
-#[cfg(all(test, feature = "cuda-provider"))]
+#[cfg(test)]
 mod cuda_tests {
     use super::*;
 

@@ -94,8 +94,8 @@ fn damping_q_and_ringdown() {
 
 #[test]
 fn max_safe_duty_scales_with_thermal_headroom() {
-    use aequitas_014::systems::si::quantities::TemperatureDifference;
-    use aequitas_014::systems::si::units::Kelvin;
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let dt = TemperatureDifference::from_unit::<Kelvin>;
     // At 10 % duty the board rises 20 K; the 40 K limit allows 2× ⇒ 20 % max duty.
     assert!((max_safe_duty(0.10, dt(20.0), dt(40.0)) - 0.20).abs() < 1e-9);
@@ -169,8 +169,8 @@ fn matching_lifts_efficiency() {
 
 #[test]
 fn sweep_produces_n_points() {
-    use aequitas_014::systems::si::quantities::TemperatureDifference;
-    use aequitas_014::systems::si::units::Kelvin;
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let sweep = sweep_driver_loss(
         1.0e6,
         3.0e6,
@@ -200,8 +200,8 @@ fn sweep_produces_n_points() {
 
 #[test]
 fn find_best_freq_returns_min_loss() {
-    use aequitas_014::systems::si::quantities::TemperatureDifference;
-    use aequitas_014::systems::si::units::Kelvin;
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let sweep = sweep_driver_loss(
         1.0e6,
         3.0e6,
@@ -233,8 +233,8 @@ fn find_best_freq_returns_min_loss() {
 
 #[test]
 fn compare_driver_ics_ranks_by_efficiency() {
-    use aequitas_014::systems::si::quantities::TemperatureDifference;
-    use aequitas_014::systems::si::units::Kelvin;
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     // HV7355 (R_on=8, Q_g=20nC) vs STHV748S (R_on=3.5, Q_g=30nC)
     let comps = compare_driver_ics_at(
         2.0e6,
@@ -371,8 +371,8 @@ fn multi_level_drive_is_validated() {
 /// #1875: the sweep and the IC comparison take the drive waveform instead of assuming two levels.
 #[test]
 fn sweep_and_ic_comparison_follow_the_scheme() {
-    use aequitas_014::systems::si::quantities::TemperatureDifference;
-    use aequitas_014::systems::si::units::Kelvin;
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let limit = TemperatureDifference::from_unit::<Kelvin>(40.0);
     let sweep = |s| {
         sweep_driver_loss(

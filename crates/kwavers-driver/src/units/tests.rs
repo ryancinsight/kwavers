@@ -3,11 +3,11 @@
 //! linear temperature difference and derived electrical/acoustic units).
 
 use super::*;
-use aequitas_014::systems::si::units::{
+use aequitas::systems::si::units::{
     Ampere, Coulomb, DegreeCelsius, Farad, Henry, Hertz, Kelvin, Megahertz, Ohm, Rayl,
     SquareCentimeter, Volt, Watt, WattPerSquareMeter,
 };
-use aequitas_014::unit::{prefixes::Pico, Prefixed, Quotient};
+use aequitas::unit::{prefixes::Pico, Prefixed, Quotient};
 
 #[test]
 fn nm_mm_roundtrip_is_exact_at_micron() {

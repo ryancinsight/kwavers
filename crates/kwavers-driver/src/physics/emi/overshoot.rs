@@ -1,6 +1,6 @@
 //! Capacitive drive current & inductive overshoot, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, ElectricCurrent, ElectricPotential, Inductance, Time,
 };
 

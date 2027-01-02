@@ -1,6 +1,8 @@
 use super::{GridTopology, TopologyDimension};
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{sample_coordinate, uniform_displacement, UniformAxis};
+use gaia_cartesian::{
+    sample_coordinate, uniform_displacement, AxisSpacing, UniformAxis, WorldPosition,
+};
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use std::f64::consts::PI;
 
@@ -123,7 +125,12 @@ impl GridTopology for CartesianTopology {
 
     fn indices_to_coordinates(&self, indices: [usize; 3]) -> [f64; 3] {
         core::array::from_fn(|axis| {
-            sample_coordinate(indices[axis] as f64, self.spacing[axis], self.origin[axis])
+            sample_coordinate(
+                indices[axis] as f64,
+                WorldPosition::from_base(self.origin[axis]),
+                AxisSpacing::from_base(self.spacing[axis]),
+            )
+            .base()
         })
     }
 
@@ -138,11 +145,16 @@ impl GridTopology for CartesianTopology {
                 }
                 continue;
             }
-            let geometry = UniformAxis::new(intervals, self.spacing[axis], origin)?;
-            *output = if position == geometry.bounds()[1] {
+            let geometry = UniformAxis::new(
+                intervals,
+                WorldPosition::from_base(origin),
+                AxisSpacing::from_base(self.spacing[axis]),
+            )?;
+            let pos = WorldPosition::from_base(position);
+            *output = if pos == geometry.bounds()[1] {
                 intervals
             } else {
-                geometry.locate(position)?
+                geometry.locate(pos)?
             };
         }
         Some(indices)

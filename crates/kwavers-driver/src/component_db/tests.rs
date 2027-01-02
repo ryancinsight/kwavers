@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::{LevelChoice, SwitchingScheme, VoltageRange};
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 fn volts(v: f64) -> ElectricPotential {
     ElectricPotential::from_base(v)

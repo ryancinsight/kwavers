@@ -1,6 +1,6 @@
 //! Driver-specific readings. Electra owns board checks and typed comparisons.
 use crate::ssot::*;
-use aequitas_014::systems::si::quantities::{Dimensionless, Power, Pressure};
+use aequitas::systems::si::quantities::{Dimensionless, Power, Pressure};
 use electra_board_field::validate::Bound;
 
 /// Beam and pulser checks keep native quantities through comparison.

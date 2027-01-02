@@ -17,24 +17,20 @@ pub use comparison::{evaluate_ivus, IvusVerdict, IvusWeights, MutKind};
 pub use crosstalk::{crosstalk_matrix, mutual_radiation_impedance};
 pub use pmut::{PiezoFilm, PmutCell};
 
-// SI-only compatibility boundary between the workspace and Electra quantities.
+use aequitas::systems::si::constants::VACUUM_PERMITTIVITY;
 use aequitas::systems::si::quantities::{
     Area, Capacitance, Dimensionless, ElectricPotential, Frequency, Length, Power,
 };
-use aequitas_014::systems::si::{constants::VACUUM_PERMITTIVITY, quantities as si};
 
 pub(crate) fn plate_capacitance(
     area: Area,
     spacing: Length,
     relative: Dimensionless,
 ) -> Capacitance {
-    Capacitance::from_base(
-        electra_ac::mems::parallel_plate_capacitance(
-            VACUUM_PERMITTIVITY * relative.into_base(),
-            si::Area::from_base(area.into_base()),
-            si::Length::from_base(spacing.into_base()),
-        )
-        .into_base(),
+    electra_ac::mems::parallel_plate_capacitance(
+        VACUUM_PERMITTIVITY * relative.into_base(),
+        area,
+        spacing,
     )
 }
 
@@ -44,13 +40,5 @@ fn dielectric_loss(
     peak: ElectricPotential,
     tangent: Dimensionless,
 ) -> Power {
-    Power::from_base(
-        electra_ac::mems::dielectric_loss_power(
-            si::Frequency::from_base(frequency.into_base()),
-            si::Capacitance::from_base(capacitance.into_base()),
-            si::ElectricPotential::from_base(peak.into_base()),
-            si::Dimensionless::from_base(tangent.into_base()),
-        )
-        .into_base(),
-    )
+    electra_ac::mems::dielectric_loss_power(frequency, capacitance, peak, tangent)
 }

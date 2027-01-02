@@ -11,8 +11,16 @@ pub fn centered_origin_2d(nx: usize, ny: usize) -> (f64, f64) {
     let unit_spacing = Length::from_base(1.0);
     let origin = Length::from_base(0.0);
     (
-        centered_sample_index(nx, origin, unit_spacing),
-        centered_sample_index(ny, origin, unit_spacing),
+        centered_sample_index(
+            nx,
+            gaia_cartesian::WorldPosition::from_length(origin),
+            gaia_cartesian::AxisSpacing::from_length(unit_spacing),
+        ),
+        centered_sample_index(
+            ny,
+            gaia_cartesian::WorldPosition::from_length(origin),
+            gaia_cartesian::AxisSpacing::from_length(unit_spacing),
+        ),
     )
 }
 

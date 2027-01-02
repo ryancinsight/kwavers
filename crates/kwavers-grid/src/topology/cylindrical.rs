@@ -1,6 +1,9 @@
 use super::{GridTopology, TopologyDimension};
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{nearest_sample_index_clamped, sample_coordinate, uniform_displacement};
+use gaia_cartesian::{
+    nearest_sample_index_clamped, sample_coordinate, uniform_displacement, AxisSpacing,
+    WorldPosition,
+};
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_math::fft::wavenumber_vec_positive_nyquist;
@@ -106,8 +109,22 @@ impl CylindricalTopology {
             }));
         }
 
-        let z_coords = Array1::from_shape_fn([nz], |[i]| sample_coordinate(i as f64, dz, z0));
-        let r_coords = Array1::from_shape_fn([nr], |[j]| sample_coordinate(j as f64, dr, r0));
+        let z_coords = Array1::from_shape_fn([nz], |[i]| {
+            sample_coordinate(
+                i as f64,
+                WorldPosition::from_base(z0),
+                AxisSpacing::from_base(dz),
+            )
+            .base()
+        });
+        let r_coords = Array1::from_shape_fn([nr], |[j]| {
+            sample_coordinate(
+                j as f64,
+                WorldPosition::from_base(r0),
+                AxisSpacing::from_base(dr),
+            )
+            .base()
+        });
         let kz_vec = wavenumber_vec_positive_nyquist(nz, dz);
         let kz = Array1::from_vec([kz_vec.len()], kz_vec).expect("kz length matches nz");
         let kr = Self::compute_hankel_wavenumbers(nr, dr, r0);
@@ -131,7 +148,12 @@ impl CylindricalTopology {
     /// Uses zeros of J₀ Bessel function: j₀ₘ ≈ (m - 0.25) * π for large m.
     /// Wavenumbers are k_m = j₀ₘ / r_max.
     fn compute_hankel_wavenumbers(nr: usize, dr: f64, r0: f64) -> Array1<f64> {
-        let r_max = sample_coordinate(nr as f64, dr, r0);
+        let r_max = sample_coordinate(
+            nr as f64,
+            WorldPosition::from_base(r0),
+            AxisSpacing::from_base(dr),
+        )
+        .base();
         Array1::from_shape_fn([nr], |[m]| {
             if m == 0 {
                 0.0
@@ -169,13 +191,23 @@ impl CylindricalTopology {
     #[inline]
     #[must_use]
     pub fn z_at(&self, i: usize) -> f64 {
-        sample_coordinate(i as f64, self.dz, self.z0)
+        sample_coordinate(
+            i as f64,
+            WorldPosition::from_base(self.z0),
+            AxisSpacing::from_base(self.dz),
+        )
+        .base()
     }
 
     #[inline]
     #[must_use]
     pub fn r_at(&self, j: usize) -> f64 {
-        sample_coordinate(j as f64, self.dr, self.r0)
+        sample_coordinate(
+            j as f64,
+            WorldPosition::from_base(self.r0),
+            AxisSpacing::from_base(self.dr),
+        )
+        .base()
     }
 
     #[inline]

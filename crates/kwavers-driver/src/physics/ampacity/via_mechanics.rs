@@ -1,4 +1,4 @@
-use aequitas_014::systems::si::quantities::Length;
+use aequitas::systems::si::quantities::Length;
 
 /// Radial annular ring width (mm) of a via or through-hole pad: `(diameter - drill) / 2`.
 #[inline]

@@ -18,14 +18,21 @@ const PACKED_PML_BYTES: u64 = 3 * FIELD_BYTES;
 
 /// Build a lossless solver on a device with the given allocation limit.
 fn solver_at_limit(shape: [usize; 3], max_buffer_size: u64) -> Result<GpuPstdSolver, String> {
+    let base = WgpuDevice::required_limits();
     let context = GpuProviderContext::<WgpuDevice>::with_features_and_limits(
         WgpuDevice::acquisition_preference(),
         &[DeviceFeature::ImmediateData],
         DeviceLimits {
             max_buffer_size,
             max_storage_buffers_per_shader_stage: Some(LOSSLESS_PIPELINE_BUFFERS_PER_SHADER_STAGE),
+            max_storage_buffer_binding_size: base
+                .max_storage_buffer_binding_size
+                .map(|limit| limit.min(max_buffer_size)),
+            max_uniform_buffer_binding_size: base
+                .max_uniform_buffer_binding_size
+                .map(|limit| limit.min(max_buffer_size)),
             max_immediate_size: 128,
-            ..WgpuDevice::required_limits()
+            ..base
         },
     )
     .unwrap_or_else(|error| panic!("an ignored device test needs an adapter: {error:?}"));

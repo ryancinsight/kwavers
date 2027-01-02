@@ -134,20 +134,23 @@ impl PhysicsInformedLoss {
         // Squared shortest-arc adjacent-pixel phase difference
         // |wrap_to_pi(Δφ)|² (SSOT wrap; see `math::signal::wrap_to_pi`).
         // Correct for any gradient magnitude, unlike a single π-fold of |Δφ|.
+        use aequitas::systems::si::quantities::Angle;
         use kwavers_math::wrap_to_pi;
         let [nx, ny] = phases.shape();
         let mut loss = 0.0;
 
         for i in 0..nx - 1 {
             for j in 0..ny {
-                let normalized = wrap_to_pi(phases[[i + 1, j]] - phases[[i, j]]);
+                let normalized =
+                    wrap_to_pi(Angle::from_base(phases[[i + 1, j]] - phases[[i, j]])).into_base();
                 loss += normalized * normalized;
             }
         }
 
         for i in 0..nx {
             for j in 0..ny - 1 {
-                let normalized = wrap_to_pi(phases[[i, j + 1]] - phases[[i, j]]);
+                let normalized =
+                    wrap_to_pi(Angle::from_base(phases[[i, j + 1]] - phases[[i, j]])).into_base();
                 loss += normalized * normalized;
             }
         }

@@ -3,7 +3,7 @@
 /// GPU shader parameters for static delay-and-sum (WGSL-compatible layout, 96 bytes).
 #[cfg(feature = "gpu")]
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, eunomia::Pod, eunomia::Zeroable)]
 pub(super) struct Params {
     pub(super) volume_dims: [u32; 3],
     pub(super) _padding1: u32,
@@ -38,7 +38,7 @@ pub(super) struct Params {
 /// ```
 #[cfg(feature = "gpu")]
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, eunomia::Pod, eunomia::Zeroable)]
 pub(super) struct DynamicFocusParams {
     pub(super) volume_dims: [u32; 3],
     pub(super) _padding1: u32,
@@ -62,7 +62,7 @@ pub(super) struct DynamicFocusParams {
     pub(super) _padding6: u32,
 }
 
-/// Layout verification — only meaningful in GPU builds where `bytemuck::Pod`
+/// Layout verification — only meaningful in GPU builds where `eunomia::Pod`
 /// requires exact WGSL-compatible alignment.
 #[cfg(all(test, feature = "gpu"))]
 mod tests {

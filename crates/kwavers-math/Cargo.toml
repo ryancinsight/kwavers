@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-math"
-version = "6.2.0"
+version = "7.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -9,12 +9,12 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
-kwavers-core = { path = "../kwavers-core", version = "6.0.0" }
+kwavers-core = { path = "../kwavers-core", version = "7.0.0" }
+aequitas = { workspace = true }
 moirai-parallel = { workspace = true }
 hermes-simd = { workspace = true }
 leto = { workspace = true, features = ["std"] }
 leto-ops = { workspace = true }
-leto-special = { workspace = true }
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
 eunomia = { workspace = true }
@@ -26,7 +26,7 @@ apollo-sht = { workspace = true }
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { workspace = true, features = ["test-util"] }
+kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
 
 [lints]
 workspace = true

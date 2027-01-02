@@ -6,7 +6,7 @@
 
 use super::dwell::DwellPattern;
 use super::scheme::SwitchingScheme;
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, Dimensionless, ElectricCharge, ElectricCurrent, ElectricPotential,
     ElectricalImpedance, Frequency,
 };

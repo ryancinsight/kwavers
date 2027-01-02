@@ -2,7 +2,7 @@
 //! `PulserIc` field is const-constructible — so [`available_pulsers`] hands back `&'static [PulserIc]`
 //! with **no per-call heap allocation** (was a `vec![…]` rebuilt on every call).
 
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 use super::pulser_ic::CurrentRating::{GuaranteedMinimum, Limit, Typical};
 use super::pulser_ic::{CurrentRating, DriveMode, PulserIc, StockStatus};
