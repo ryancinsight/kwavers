@@ -6,6 +6,18 @@ on:
       - 'crates/kwavers-transducer/src/array_2d/array.rs'
       - 'crates/kwavers-transducer/src/array_2d/types.rs'
       - 'crates/kwavers-analysis/src/signal_processing/pam/delay_and_sum/processor/beamform.rs'
+      - 'crates/kwavers-analysis/src/signal_processing/beamforming/three_dimensional/apodization*/**'
+      - 'crates/kwavers-analysis/src/signal_processing/beamforming/three_dimensional/apodization.rs'
+      - 'crates/kwavers-analysis/src/signal_processing/beamforming/imaging_das.rs'
+      - 'crates/kwavers-analysis/src/signal_processing/spectral.rs'
+      - 'crates/kwavers-transducer/src/basic/piston.rs'
+      - 'crates/kwavers-transducer/src/beamforming/sensor_beamformer/**'
+      - 'crates/kwavers-transducer/src/ultrafast/diverging_wave/**'
+      - 'crates/kwavers-transducer/src/kwave_array/accessors/beamforming.rs'
+      - 'crates/kwavers-signal/src/window.rs'
+      - 'crates/kwavers-signal/src/functions.rs'
+      - 'crates/kwavers-gpu/src/beamforming/three_dimensional/**'
+      - 'scripts/apodization_rows.rs'
       - 'scripts/apodization_budget.rs'
       - 'scripts/check_apodization.py'
       - '.github/workflows/apodization.yml'
@@ -13,8 +25,12 @@ permissions:
   contents: read
 jobs:
   references:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
       CARGO_PROFILE_RELEASE_LTO: "false"
@@ -45,3 +61,57 @@ jobs:
           exe="$target_dir/release/examples/apodization_budget"
           python3 scripts/check_apodization.py "$exe"
           "$exe"
+
+      - name: Qualify contiguous rows, allocations, native SIMD and beam pressure
+        run: |
+          set -euo pipefail
+          examples=crates/kwavers-transducer/examples
+          mkdir -p "$examples/base"
+          git show "$BASE:crates/kwavers-signal/src/window.rs" > "$examples/base/window.rs"
+          cp scripts/apodization_rows.rs "$examples/"
+          cargo run --release --locked -p kwavers-transducer --example apodization_rows
+          if [[ "${{ matrix.os }}" == ubuntu-24.04-arm ]]; then
+            test "$(uname -m)" = aarch64
+            cargo rustc --release --locked -p kwavers-transducer --lib -- --emit=asm
+            target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -er .target_directory)"
+            sed -n '/^_.*SensorBeamformer.*apply_windowing.*:$/,/^.Lfunc_end/p' "$target_dir"/release/deps/kwavers_transducer-*.s > "$RUNNER_TEMP/rows.s"
+            grep -E 'fmul[[:space:]]+v[0-9]+[.]2d' "$RUNNER_TEMP/rows.s"
+          fi
+          cargo test --locked -p kwavers-math -p kwavers-signal -p kwavers-transducer -p kwavers-analysis --lib -- window apodization piston spectral three_dimensional sensor_beamformer diverging_wave imaging_das | tee "$RUNNER_TEMP/beam.log"
+          grep -F 'linear_and_planar_pressure_cuts ... ok' "$RUNNER_TEMP/beam.log"
+
+  beamforming:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - name: Install software Vulkan adapter
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libvulkan1 mesa-vulkan-drivers
+      - name: Dispatch both beamforming kernels and check compounded reflector
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export KWAVERS_REQUIRE_HARDWARE_GPU=1 WGPU_BACKEND=metal
+            system_profiler SPDisplaysDataType
+          else
+            export WGPU_BACKEND=vulkan
+          fi
+          cargo test --locked -p kwavers-gpu --features gpu --lib -- --ignored --nocapture --test-threads=1 wgpu_apodization_static_and_dynamic wgpu_compounded_reflector_matches_physical_depth_and_cpu 2>&1 | tee "$RUNNER_TEMP/das.log"
+          grep -F 'test result: ok. 2 passed' "$RUNNER_TEMP/das.log"
