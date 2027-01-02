@@ -13,10 +13,10 @@
 //! # Supported Windows
 //!
 //! - **Rectangular**: No weighting (uniform illumination)
-//! - **Hamming**: α = 0.54, β = 0.46 — good sidelobe suppression (-43 dB)
-//! - **Hann**: Raised cosine window — smooth rolloff (-31 dB sidelobes)
-//! - **Blackman**: Three-term cosine — excellent sidelobe rejection (-58 dB)
-//! - **Gaussian**: σ-controlled smooth window — adjustable mainlobe/sidelobe trade-off
+//! - **Hamming**: α = 0.54, β = 0.46, with a nonzero rim
+//! - **Hann**: Raised cosine with a zero rim
+//! - **Blackman**: Three-term cosine
+//! - **Gaussian**: σ in radii. Zero selects only a sampled center, if present.
 //! - **Custom**: User-provided weights for specialized applications
 //!
 //! # References
@@ -26,6 +26,7 @@
 //! - Thomenius (1996): "Evolution of ultrasound beamformers"
 
 use super::config::Beamforming3dApodizationWindow;
+use kwavers_math::ApodizationType;
 use leto::Array3;
 
 /// Create 3D apodization weights for a transducer array
@@ -37,7 +38,7 @@ use leto::Array3;
 ///
 /// # Returns
 ///
-/// 3D array of weights in [0, 1] for each transducer element
+/// Built-in weights in [0, 1] for finite inputs. Custom values are cast as supplied.
 ///
 /// # Mathematical Formulation
 ///
@@ -46,131 +47,104 @@ use leto::Array3;
 /// x = 2i/(nx-1) - 1  ∈ [-1, 1]
 /// y = 2j/(ny-1) - 1  ∈ [-1, 1]
 /// z = 2k/(nz-1) - 1  ∈ [-1, 1]
-/// r = √(x² + y² + z²)  (radial distance from center)
+/// r = min(1, √(x² + y² + z²))  (corners receive the rim value)
 /// ```
 ///
 /// Then apply the window function w(r) based on the selected window type.
 ///
-/// Called from `processor.rs` (GPU delay-and-sum path) and from unit tests.
+/// Shared by CPU and GPU delay-and-sum paths. A singleton axis lies at the center.
 #[must_use]
 pub fn create_apodization_weights(
     num_elements: (usize, usize, usize),
     window: &Beamforming3dApodizationWindow,
 ) -> Array3<f32> {
-    let (nx, ny, nz) = num_elements;
-    let mut weights = Array3::<f32>::ones((nx, ny, nz));
+    use Beamforming3dApodizationWindow as Window;
 
     match window {
-        Beamforming3dApodizationWindow::Rectangular => {
-            // Uniform weights (already initialized to 1.0)
-        }
-        Beamforming3dApodizationWindow::Hamming => {
-            // Radial Hamming window: w(r) = 0.54 + 0.46·cos(πr) (peak 1.0 at r=0)
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] =
-                            0.46f32.mul_add((std::f32::consts::PI * r).cos(), 0.54);
-                    }
-                }
+        Window::Rectangular => Array3::ones(num_elements),
+        Window::Custom(values) => {
+            // Row-major prefix, unit padding, ignore any surplus. Never mirror a custom mask.
+            let mut weights = Array3::ones(num_elements);
+            for (dst, &src) in weights.iter_mut().zip(values) {
+                *dst = src as f32;
             }
+            weights
         }
-        Beamforming3dApodizationWindow::Hann => {
-            // Radial Hann window: w(r) = 0.5·(1 + cos(πr)) (peak 1.0 at r=0)
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] = 0.5 * (1.0 + (std::f32::consts::PI * r).cos());
-                    }
-                }
-            }
+        Window::Hamming => {
+            radial_volume(num_elements, |r| ApodizationType::Hamming.radial_weight(r))
         }
-        Beamforming3dApodizationWindow::Blackman => {
-            // Radial Blackman window: w(r) = 0.42 + 0.5·cos(πr) + 0.08·cos(2πr) (peak 1.0 at r=0)
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] = 0.08f32
-                            .mul_add(
-                                (2.0 * std::f32::consts::PI * r).cos(),
-                                0.5f32.mul_add((std::f32::consts::PI * r).cos(), 0.42),
-                            )
-                            .clamp(0.0, 1.0);
-                    }
-                }
-            }
-        }
-        Beamforming3dApodizationWindow::Gaussian { sigma } => {
-            // Gaussian window: w(r) = exp(-r²/(2σ²))
-            // Adjustable mainlobe width vs sidelobe trade-off via σ
-            let sigma_f32 = *sigma as f32;
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] = (-0.5 * r * r / (sigma_f32 * sigma_f32)).exp();
-                    }
-                }
-            }
-        }
-        Beamforming3dApodizationWindow::Custom(custom_weights) => {
-            // User-provided custom weights (flattened 3D array)
-            // Layout: weights[i * ny * nz + j * nz + k]
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let idx = i * ny * nz + j * nz + k;
-                        if idx < custom_weights.len() {
-                            weights[[i, j, k]] = custom_weights[idx] as f32;
-                        }
-                    }
-                }
-            }
+        Window::Hann => radial_volume(num_elements, |r| ApodizationType::Hanning.radial_weight(r)),
+        Window::Blackman => radial_volume(num_elements, |r| {
+            ApodizationType::Blackman.radial_weight(r).clamp(0.0, 1.0)
+        }),
+        Window::Gaussian { sigma } => {
+            let kind = ApodizationType::Gaussian { sigma: *sigma };
+            radial_volume(num_elements, |r| kind.radial_weight(r))
         }
     }
+}
 
+// Dispatch once per volume. Evaluate one octant in f64 and round only
+// the output. Mirror complete rows and planes in the final allocation.
+fn radial_volume(shape: (usize, usize, usize), weight: impl Fn(f64) -> f64) -> Array3<f32> {
+    let (nx, ny, nz) = shape;
+    let mut weights = Array3::zeros(shape);
+    if nx == 0 || ny == 0 || nz == 0 {
+        return weights;
+    }
+    let data = weights.iter_mut().into_slice();
+    // Degenerate line arrays need no plane copies or Euclidean norm.
+    let n = data.len();
+    if n == nx.max(ny).max(nz) {
+        let span = n - 1;
+        for i in 0..n.div_ceil(2) {
+            let r = (span - 2 * i) as f64 / span.max(1) as f64;
+            data[i] = weight(r) as f32;
+            data[span - i] = data[i];
+        }
+        return weights;
+    }
+    let plane = ny * nz;
+    let edge = weight(1.0) as f32;
+    for i in 0..nx.div_ceil(2) {
+        let start = i * plane;
+        for j in 0..ny.div_ceil(2) {
+            let offset = start + j * nz;
+            let row = &mut data[offset..offset + nz];
+            for k in 0..nz.div_ceil(2) {
+                let r = compute_normalized_radius(i, j, k, nx, ny, nz);
+                row[k] = if r >= 1.0 { edge } else { weight(r) as f32 };
+            }
+            for k in 0..nz / 2 {
+                row[nz - 1 - k] = row[k];
+            }
+        }
+        for j in 0..ny / 2 {
+            let offset = start + j * nz;
+            data.copy_within(offset..offset + nz, start + (ny - 1 - j) * nz);
+        }
+    }
+    for i in 0..nx / 2 {
+        data.copy_within(i * plane..(i + 1) * plane, (nx - 1 - i) * plane);
+    }
     weights
 }
 
-/// Compute normalized radial distance from array center
-///
-/// # Arguments
-///
-/// * `i`, `j`, `k` - Element indices
-/// * `nx`, `ny`, `nz` - Array dimensions
-///
-/// # Returns
-///
-/// Normalized radius r ∈ [0, √3] (clamped to [0, 1] for edge elements)
-///
-/// # Implementation Note
-///
-/// We normalize coordinates to [-1, 1] in each dimension, then compute
-/// Euclidean distance from origin. The maximum theoretical distance is √3
-/// (corner elements), but we clamp to 1.0 for standard window functions.
 #[inline]
-fn compute_normalized_radius(i: usize, j: usize, k: usize, nx: usize, ny: usize, nz: usize) -> f32 {
-    let x = if nx > 1 {
-        2.0 * i as f32 / (nx - 1) as f32 - 1.0
-    } else {
-        0.0
+fn compute_normalized_radius(i: usize, j: usize, k: usize, nx: usize, ny: usize, nz: usize) -> f64 {
+    let axis = |i: usize, n: usize| {
+        if n > 1 {
+            2.0 * i as f64 / (n - 1) as f64 - 1.0
+        } else {
+            0.0
+        }
     };
-    let y = if ny > 1 {
-        2.0 * j as f32 / (ny - 1) as f32 - 1.0
-    } else {
-        0.0
-    };
-    let z = if nz > 1 {
-        2.0 * k as f32 / (nz - 1) as f32 - 1.0
-    } else {
-        0.0
-    };
+    let (x, y, z) = (axis(i, nx), axis(j, ny), axis(k, nz));
     (x * x + y * y + z * z).sqrt().min(1.0)
 }
 
+#[cfg(test)]
+mod qualification;
 #[cfg(test)]
 mod tests {
     use super::*;

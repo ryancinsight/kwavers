@@ -22,13 +22,49 @@ pub enum ApodizationType {
     Blackman,
     /// Tukey window with specified cosine fraction `r`
     Tukey { r: f64 },
-    /// Kwavers-local Gaussian, with sigma in normalized aperture units.
+    /// Gaussian. Linear sigma is a fraction of the full span. For
+    /// [Self::radial_weight] it is a fraction of the radius instead.
     Gaussian { sigma: f64 },
     /// Symmetric Kaiser. The sign of beta is ignored. Zero is uniform and nonfinite beta gives NaN.
     Kaiser { beta: f64 },
 }
 
+/// Peak-normalized Gaussian. Distance from the center and sigma must
+/// use the same units (e.g. meters for a piston). Divide before squaring
+/// so very small or large widths do not spuriously underflow or overflow.
+/// Negative widths retain their magnitude. At either signed zero the
+/// limiting point response is one only at the exact center. NaNs propagate.
+#[inline]
+#[must_use]
+pub fn gaussian_weight(distance: f64, sigma: f64) -> f64 {
+    if sigma == 0.0 && !distance.is_nan() {
+        return f64::from(distance == 0.0);
+    }
+    (-0.5 * (distance / sigma).powi(2)).exp()
+}
+
 impl ApodizationType {
+    /// Evaluate at a fractional position from left (0) to right (1).
+    /// The caller owns support checks and the singleton convention.
+    #[inline]
+    #[must_use]
+    pub fn linear_weight(self, position: f64) -> f64 {
+        self.linear_evaluator()(position)
+    }
+
+    /// Evaluate on a supported radius from center (0) to rim (1).
+    /// The caller decides whether to clip or reject points beyond the rim.
+    /// Gaussian sigma here is measured in radii. Evaluating that window at
+    /// (1 + radius) / 2 without adjusting sigma would double its width.
+    #[inline]
+    #[must_use]
+    pub fn radial_weight(self, radius: f64) -> f64 {
+        match self {
+            Self::Gaussian { sigma } => gaussian_weight(radius, sigma),
+            _ => self.linear_weight(0.5 * (1.0 + radius)),
+        }
+    }
+
     /// Weight at a valid index. Empty and singleton apertures retain unit gain.
     #[inline]
     #[must_use]
@@ -57,24 +93,29 @@ impl ApodizationType {
     /// across indices. The caller supplies indices in 0..num_elements.
     #[inline]
     pub fn evaluator(self, num_elements: usize) -> impl Fn(usize) -> f64 {
-        let kaiser = Kaiser::new(match self {
-            Self::Kaiser { beta } => beta,
-            _ => 0.0,
-        });
+        let weight = self.linear_evaluator();
         move |i| {
             if num_elements <= 1 {
                 return 1.0;
             }
-            let x = i as f64 / (num_elements - 1) as f64;
-            match self {
-                Self::Uniform => 1.0,
-                Self::Hanning => signal::hann(x),
-                Self::Hamming => signal::hamming(x),
-                Self::Blackman => signal::blackman(x),
-                Self::Tukey { r } => signal::tukey(x, r),
-                Self::Gaussian { sigma } => (-0.5 * ((x - 0.5) / sigma).powi(2)).exp(),
-                Self::Kaiser { .. } => kaiser.weight(x),
-            }
+            weight(i as f64 / (num_elements - 1) as f64)
+        }
+    }
+
+    #[inline]
+    fn linear_evaluator(self) -> impl Fn(f64) -> f64 {
+        let kaiser = Kaiser::new(match self {
+            Self::Kaiser { beta } => beta,
+            _ => 0.0,
+        });
+        move |x| match self {
+            Self::Uniform => 1.0,
+            Self::Hanning => signal::hann(x),
+            Self::Hamming => signal::hamming(x),
+            Self::Blackman => signal::blackman(x),
+            Self::Tukey { r } => signal::tukey(x, r),
+            Self::Gaussian { sigma } => gaussian_weight(x - 0.5, sigma),
+            Self::Kaiser { .. } => kaiser.weight(x),
         }
     }
 }
@@ -161,6 +202,42 @@ mod tests {
             let p = pressure(peak);
             assert!(p > pressure(peak - 1) && p > pressure(peak + 1));
             assert!((20.0 * p.log10() - peak_db).abs() < 1e-7);
+        }
+    }
+
+    #[test]
+    fn gaussian_units_zero_width_and_dynamic_range() {
+        let g = A::Gaussian { sigma: 0.25 };
+        assert!((g.linear_weight(0.75) - 0.6065306597126334).abs() < 1e-15);
+        assert!((g.radial_weight(0.5) - 0.1353352832366127).abs() < 1e-15);
+        for width in [f64::from_bits(1), 1e-250, -0.2, 1e250] {
+            assert!(
+                (super::gaussian_weight(width.abs(), width) - 0.6065306597126334).abs() < 1e-15
+            );
+        }
+        for sigma in [-0.0, 0.0] {
+            let w = A::Gaussian { sigma };
+            assert_eq!(w.weight_vector(5), [0., 0., 1., 0., 0.]);
+            assert_eq!(w.weight_vector(4), [0.; 4]);
+            assert_eq!(w.weight_vector(1), [1.]);
+            assert_eq!(w.radial_weight(0.0), 1.);
+            assert_eq!(w.radial_weight(1e-250), 0.);
+        }
+        assert!(super::gaussian_weight(f64::NAN, 0.0).is_nan());
+        assert!(super::gaussian_weight(0.0, f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn independent_quarter_span_coefficients() {
+        for (kind, half) in [
+            (A::Uniform, 1.),
+            (A::Hanning, 0.5),
+            (A::Hamming, 0.54),
+            (A::Blackman, 0.34),
+            (A::Tukey { r: 0.5 }, 1.),
+        ] {
+            assert!((kind.linear_weight(0.25) - half).abs() < 1e-14);
+            assert!((kind.radial_weight(0.5) - half).abs() < 1e-14);
         }
     }
 }
