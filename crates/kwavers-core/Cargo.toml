@@ -50,5 +50,10 @@ registration = ["dep:ritk-registration"]
 test-util = []
 
 
+# The Moirai pool lives for the process. Join its workers before Miri's leak check.
+[target.'cfg(miri)'.dev-dependencies]
+moirai-core = "0.15.1"
+moirai-executor = "0.15.1"
+
 [lints]
 workspace = true

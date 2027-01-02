@@ -6,8 +6,8 @@
 //! against the single source of truth instead of the deleted hand-rolled
 //! types. The memory-policy *execution* — `mbind(2)` binding, interleaved
 //! allocation, and first-touch — is owned by `mnemosyne-heap::numa` and
-//! reached through it directly. This module keeps only what has no provider
-//! home: thread-affinity setting, the allocator wrapper, and the parallel
+//! reached through it directly. Themis performs thread binding. Kwavers
+//! keeps request validation, the allocator wrapper, and the parallel
 //! first-touch fan-out (consumer-local because mnemosyne cannot depend on
 //! moirai).
 

@@ -12,8 +12,8 @@ fn main() -> KwaversResult<()> {
 
     // First-touch placement: pages are touched in parallel to establish locality.
     let mut first_touch = NumaAwareAllocator::with_policy(ArenaLayoutNumaPolicy::FirstTouch);
-    let first_touch_ptr = first_touch.allocate(bytes, CACHE_LINE_SIZE)?;
-    first_touch.first_touch_parallel(first_touch_ptr.cast::<f32>(), elements);
+    let values = first_touch.allocate_initialized::<f32>(elements)?;
+    assert!(values.iter().all(|x| x.to_bits() == 0));
 
     // Explicit bind policy: on Linux this requests mbind(2) for node 0.
     // Non-Linux platforms fall back to first-touch behavior.

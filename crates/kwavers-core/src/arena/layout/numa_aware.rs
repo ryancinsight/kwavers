@@ -1,8 +1,7 @@
-use mnemosyne_arena::{allocate_large_or_huge, deallocate_large_or_huge};
-use mnemosyne_backend::MemoryBackendWrapper;
+use super::super::block::Block;
 use mnemosyne_core::constants::SEGMENT_ALIGN;
-use mnemosyne_core::types::Segment;
 use moirai_parallel::{for_each_chunk_mut_with, Adaptive};
+use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 #[cfg(test)]
@@ -10,40 +9,6 @@ use super::CACHE_LINE_SIZE;
 use super::{ArenaLayoutNumaPolicy, NUMA_ALIGNMENT};
 use crate::error::{KwaversError, KwaversResult, SystemError};
 use mnemosyne_heap::numa::bind_to_node;
-
-// NUMA-AWARE MEMORY ALLOCATION
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// Tracked allocation for NUMA-aware deallocation.
-#[derive(Debug)]
-struct Allocation {
-    user_ptr: NonNull<u8>,
-    segment_ptr: *mut Segment,
-}
-
-impl Allocation {
-    /// Create a new tracked allocation.
-    fn new(user_ptr: NonNull<u8>, segment_ptr: *mut Segment) -> Self {
-        Self {
-            user_ptr,
-            segment_ptr,
-        }
-    }
-
-    /// Deallocate this tracked allocation.
-    ///
-    /// # Safety
-    /// The stored pointers must remain valid and were originally returned
-    /// by `allocate_large_or_huge`.
-    unsafe fn deallocate(&self) {
-        if !self.segment_ptr.is_null() {
-            let _released = deallocate_large_or_huge::<MemoryBackendWrapper>(
-                self.user_ptr.as_ptr(),
-                self.segment_ptr,
-            );
-        }
-    }
-}
 
 /// NUMA-aware memory allocation with support for multiple policies.
 ///
@@ -67,7 +32,7 @@ pub struct NumaAwareAllocator {
     /// Target NUMA node(s) for allocation
     policy: ArenaLayoutNumaPolicy,
     /// All tracked allocations for deallocation
-    allocations: Vec<Allocation>,
+    allocations: Vec<Block>,
 }
 
 impl NumaAwareAllocator {
@@ -86,7 +51,7 @@ impl NumaAwareAllocator {
     ///
     /// **Precondition**: $\text{size} > 0 \land \text{align}$ is power of 2
     /// **Postcondition**: Returned pointer is $\text{align}$-byte aligned
-    ///                    and satisfies the configured NUMA policy
+    ///                    with best-effort NUMA policy
     ///
     /// # Placement Guarantees
     ///
@@ -113,21 +78,8 @@ impl NumaAwareAllocator {
         // the bound in the contract even though mnemosyne over-satisfies it.
         debug_assert!(align.max(NUMA_ALIGNMENT) <= SEGMENT_ALIGN);
 
-        // SAFETY: `size <= MAX_ALLOC_SIZE` and `SEGMENT_ALIGN` alignment are
-        // validated by mnemosyne's `is_valid_alloc_request`; a null user pointer
-        // is mapped to the descriptive allocation error below.
-        let user_ptr =
-            unsafe { allocate_large_or_huge::<MemoryBackendWrapper>(size, SEGMENT_ALIGN, false) };
-        let ptr = NonNull::new(user_ptr).ok_or_else(|| {
-            KwaversError::System(SystemError::MemoryAllocation {
-                requested_bytes: size,
-                reason: "NUMA memory allocation failed".to_owned(),
-            })
-        })?;
-
-        // SAFETY: Valid pointer to allocated memory.
-        // Segment pointer is stored in metadata slot by allocate_large_or_huge.
-        let segment_ptr = unsafe { *((ptr.as_ptr() as *mut *mut Segment).sub(1)) };
+        let block = Block::new(size, SEGMENT_ALIGN)?;
+        let ptr = block.ptr();
 
         // Apply NUMA policy to the allocated region.
         match self.policy {
@@ -157,34 +109,56 @@ impl NumaAwareAllocator {
         }
 
         // Track this allocation for safe deallocation.
-        self.allocations.push(Allocation::new(ptr, segment_ptr));
+        self.allocations.push(block);
 
         Ok(ptr)
     }
 
-    /// Perform parallel first-touch initialization
+    /// Reset initialized values under the first-touch policy. A write
+    /// cannot migrate pages that the OS already placed. For fresh storage
+    /// use [`Self::allocate_initialized`].
     ///
-    /// Divides allocated memory into chunks and has each thread in
-    /// the thread pool initialize its chunk, establishing NUMA affinity.
-    pub fn first_touch_parallel<T: Send + Copy + Default>(
-        &self,
-        ptr: NonNull<T>,
-        num_elements: usize,
-    ) {
-        // Only perform if policy is FirstTouch
-        if !matches!(self.policy, ArenaLayoutNumaPolicy::FirstTouch) {
-            return;
+    /// ```compile_fail
+    /// use kwavers_core::arena::NumaAwareAllocator;
+    /// let p = std::ptr::NonNull::<u8>::dangling();
+    /// NumaAwareAllocator::default().first_touch_parallel(p, 1);
+    /// ```
+    pub fn first_touch_parallel<T: Send + Copy + Default>(&self, values: &mut [T]) {
+        if matches!(self.policy, ArenaLayoutNumaPolicy::FirstTouch) {
+            initialize(values, |chunk| chunk.fill(T::default()));
         }
+    }
 
-        // SAFETY: Memory is valid for num_elements * sizeof(T) bytes
-        let slice = unsafe { std::slice::from_raw_parts_mut(ptr.as_ptr(), num_elements) };
-
-        let workers = std::thread::available_parallelism().map_or(1, usize::from);
-        let chunk_size = num_elements.div_ceil(workers).max(1);
-
-        for_each_chunk_mut_with::<Adaptive, _, _>(slice, chunk_size, |chunk| {
-            chunk.fill(T::default());
-        });
+    /// Allocate fresh storage and write valid defaults before exposing any T.
+    /// Other policies initialize serially after the placement request.
+    ///
+    /// # Errors
+    /// Rejects empty, zero-sized, overflowing or unsupported layouts and
+    /// propagates allocation failure.
+    pub fn allocate_initialized<T: Send + Copy + Default>(
+        &mut self,
+        len: usize,
+    ) -> KwaversResult<&mut [T]> {
+        let layout = std::alloc::Layout::array::<T>(len).map_err(|_| {
+            KwaversError::System(SystemError::MemoryAllocation {
+                requested_bytes: usize::MAX,
+                reason: "Invalid typed NUMA layout".to_owned(),
+            })
+        })?;
+        let ptr = self
+            .allocate(layout.size(), layout.align())?
+            .cast::<MaybeUninit<T>>();
+        // SAFETY: a new nonempty allocation of exactly this array layout.
+        // The allocator owns it for the returned loan. No T is assumed valid.
+        let buf = unsafe { std::slice::from_raw_parts_mut(ptr.as_ptr(), len) };
+        let write = |chunk: &mut [MaybeUninit<T>]| chunk.fill(MaybeUninit::new(T::default()));
+        if matches!(self.policy, ArenaLayoutNumaPolicy::FirstTouch) {
+            initialize(buf, write);
+        } else {
+            write(buf);
+        }
+        // SAFETY: each element was written above. A panic cannot reach here.
+        Ok(unsafe { buf.assume_init_mut() })
     }
 
     /// Get current NUMA policy
@@ -195,16 +169,17 @@ impl NumaAwareAllocator {
     }
 }
 
-impl Drop for NumaAwareAllocator {
-    fn drop(&mut self) {
-        // Deallocate all tracked allocations in reverse order of allocation.
-        while let Some(alloc) = self.allocations.pop() {
-            // SAFETY: segment_ptr was written by allocate_large_or_huge and is valid.
-            unsafe {
-                alloc.deallocate();
-            }
-        }
+fn initialize<T: Send>(buf: &mut [T], fill: impl Fn(&mut [T]) + Send + Sync) {
+    if buf.is_empty() {
+        return;
     }
+    if std::mem::size_of_val(buf) <= NUMA_ALIGNMENT {
+        fill(buf);
+        return;
+    }
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let chunk = buf.len().div_ceil(workers);
+    for_each_chunk_mut_with::<Adaptive, _, _>(buf, chunk, fill);
 }
 
 impl Default for NumaAwareAllocator {
@@ -224,12 +199,12 @@ mod tests {
     fn test_numa_allocator() {
         let mut alloc = NumaAwareAllocator::with_policy(ArenaLayoutNumaPolicy::FirstTouch);
 
-        let ptr = alloc
-            .allocate(1024, CACHE_LINE_SIZE)
-            .expect("allocation must succeed");
-        // ptr is NonNull<u8>, so non-null is guaranteed by type invariant
-
-        // First touch
-        alloc.first_touch_parallel(ptr, 128usize);
+        assert!(alloc.allocate(0, CACHE_LINE_SIZE).is_err());
+        assert!(alloc.allocate(1, 3).is_err());
+        assert!(alloc.allocate_initialized::<()>(32).is_err());
+        assert!(alloc.allocate_initialized::<f64>(usize::MAX).is_err());
+        let mut values = [1u8; 128];
+        alloc.first_touch_parallel(&mut values);
+        assert_eq!(values, [0; 128]);
     }
 }
