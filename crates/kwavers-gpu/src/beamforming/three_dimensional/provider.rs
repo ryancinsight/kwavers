@@ -370,4 +370,63 @@ mod tests {
         );
         assert!(gpu[[21, 11, 37]] > 18.0);
     }
+
+    /// The positive axial voxel is in range for every delay in both kernels.
+    /// Time-constant channel values therefore yield a known weighted sum.
+    #[test]
+    #[ignore = "requires a WGPU adapter"]
+    fn wgpu_apodization_static_and_dynamic() {
+        use Beamforming3dApodizationWindow as W;
+        let config = BeamformingConfig3D {
+            num_elements_3d: (5, 1, 1),
+            element_spacing_3d: (0.5e-3, 1e-3, 1e-3),
+            volume_dims: (1, 1, 3),
+            voxel_spacing: (1e-3, 1e-3, 1e-3),
+            sound_speed: 1500.0,
+            sampling_frequency: 10.0e6,
+            ..BeamformingConfig3D::default()
+        };
+        let rf = Array4::from_shape_fn((1, 5, 64, 1), |[_, ch, _, _]| (ch + 1) as f32);
+        let provider = WgpuBeamformingProvider::new().expect("WGPU adapter is required");
+        let info = provider.device.adapter_info().expect("adapter metadata");
+        eprintln!("apodization adapter {info:?}");
+        if std::env::var_os("KWAVERS_REQUIRE_HARDWARE_GPU").is_some() {
+            assert!(
+                matches!(
+                    info.device_type,
+                    wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+                ),
+                "expected hardware, got {info:?}"
+            );
+        }
+        let mut processor =
+            BeamformingProcessor3D::with_provider(config.clone(), provider).unwrap();
+        for (window, expected) in [
+            (W::Rectangular, 15.0_f32),
+            (W::Hann, 6.0),
+            (W::Hamming, 6.72),
+            (W::Blackman, 5.04),
+            (W::Gaussian { sigma: 0.5 }, 7.451196),
+            (W::Gaussian { sigma: 0.0 }, 3.0),
+            (W::Custom(vec![0.5, 2.0, 0.0, -1.0]), 5.5),
+        ] {
+            let cpu = delay_and_sum_cpu(&rf, &config, &window).unwrap();
+            for dynamic_focusing in [false, true] {
+                let algorithm = BeamformingAlgorithm3D::DelayAndSum {
+                    dynamic_focusing,
+                    apodization: window.clone(),
+                    sub_volume_size: None,
+                };
+                let start = std::time::Instant::now();
+                let gpu = processor
+                    .process_volume(&rf, &algorithm)
+                    .expect("GPU dispatch and readback");
+                let elapsed = start.elapsed();
+                let value = gpu[[0, 0, 2]];
+                eprintln!("{window:?} dynamic={dynamic_focusing} pressure={value} expected={expected} dispatch_and_readback={elapsed:?}");
+                assert!((value - expected).abs() < 2e-5);
+                assert!((value - cpu[[0, 0, 2]]).abs() < 2e-5);
+            }
+        }
+    }
 }

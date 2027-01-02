@@ -58,12 +58,14 @@ impl<'a> DelaySumGPU<'a> {
             self.config.volume_dims.2,
         );
 
-        let rf_data_flat: Vec<f32> = rf_data.as_slice().unwrap_or(&[]).to_vec();
+        let rf_data_flat = rf_data.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous rf_data".into())
+        })?;
         let rf_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("RF Data Buffer"),
-                contents: bytemuck::cast_slice(&rf_data_flat),
+                contents: bytemuck::cast_slice(rf_data_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
@@ -77,12 +79,14 @@ impl<'a> DelaySumGPU<'a> {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
 
-        let apodization_flat: Vec<f32> = apodization_weights.as_slice().unwrap_or(&[]).to_vec();
+        let apodization_flat = apodization_weights.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous apodization_weights".into())
+        })?;
         let apodization_buffer =
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Apodization Weights Buffer"),
-                    contents: bytemuck::cast_slice(&apodization_flat),
+                    contents: bytemuck::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -112,15 +116,6 @@ impl<'a> DelaySumGPU<'a> {
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
-        let apodization_window_u32 = match apodization_window {
-            Beamforming3dApodizationWindow::Rectangular => 0,
-            Beamforming3dApodizationWindow::Hamming => 1,
-            Beamforming3dApodizationWindow::Hann => 2,
-            Beamforming3dApodizationWindow::Blackman => 3,
-            Beamforming3dApodizationWindow::Gaussian { .. } => 0,
-            Beamforming3dApodizationWindow::Custom(_) => 0,
-        };
-
         let params = Params {
             volume_dims: [vol_x as u32, vol_y as u32, vol_z as u32],
             _padding1: 0,
@@ -149,7 +144,7 @@ impl<'a> DelaySumGPU<'a> {
             num_frames: frames as u32,
             num_samples: samples as u32,
             dynamic_focusing: u32::from(dynamic_focusing),
-            apodization_window: apodization_window_u32,
+            apodization_window: apodization_window.to_shader_id(),
         };
 
         let params_buffer = self

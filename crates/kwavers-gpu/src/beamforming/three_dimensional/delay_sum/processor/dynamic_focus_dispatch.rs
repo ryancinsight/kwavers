@@ -66,7 +66,7 @@ impl<'a> DynamicFocusGPU<'a> {
     pub fn process(
         &self,
         rf_data: &Array4<f32>,
-        apodization_window: &Beamforming3dApodizationWindow,
+        _apodization_window: &Beamforming3dApodizationWindow,
         apodization_weights: &Array3<f32>,
     ) -> KwaversResult<Array3<f32>> {
         let rf_dims = rf_data.shape();
@@ -129,12 +129,14 @@ impl<'a> DynamicFocusGPU<'a> {
         let aperture_masks = vec![0u32; aperture_mask_elements];
 
         // --- GPU buffer uploads ---
-        let rf_flat: Vec<f32> = rf_data.as_slice().unwrap_or(&[]).to_vec();
+        let rf_flat = rf_data.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous rf_data".into())
+        })?;
         let rf_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("DF RF Data"),
-                contents: bytemuck::cast_slice(&rf_flat),
+                contents: bytemuck::cast_slice(rf_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
@@ -147,12 +149,14 @@ impl<'a> DynamicFocusGPU<'a> {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             });
 
-        let apodization_flat: Vec<f32> = apodization_weights.as_slice().unwrap_or(&[]).to_vec();
+        let apodization_flat = apodization_weights.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous apodization_weights".into())
+        })?;
         let apodization_buffer =
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Apodization"),
-                    contents: bytemuck::cast_slice(&apodization_flat),
+                    contents: bytemuck::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -179,15 +183,6 @@ impl<'a> DynamicFocusGPU<'a> {
                     contents: bytemuck::cast_slice(&aperture_masks),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
-
-        let apodization_window_u32 = match apodization_window {
-            Beamforming3dApodizationWindow::Rectangular => 0,
-            Beamforming3dApodizationWindow::Hamming => 1,
-            Beamforming3dApodizationWindow::Hann => 2,
-            Beamforming3dApodizationWindow::Blackman => 3,
-            _ => 0,
-        };
-        let _ = apodization_window_u32; // used only for static DAS Params; DF shader uses weights directly
 
         let params = DynamicFocusParams {
             volume_dims: [vol_x as u32, vol_y as u32, vol_z as u32],
@@ -318,6 +313,7 @@ impl<'a> DynamicFocusGPU<'a> {
         let result = Array3::from_shape_fn([vol_x, vol_y, vol_z], |[x, y, z]| {
             result_f32[x + y * vol_x + z * vol_x * vol_y]
         });
+        drop(mapped);
         staging.unmap();
 
         Ok(result)
